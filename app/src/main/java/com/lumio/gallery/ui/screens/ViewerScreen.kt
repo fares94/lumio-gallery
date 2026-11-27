@@ -28,6 +28,21 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.animation.core.animate
+import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -98,10 +113,29 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     LaunchedEffect(pagerState.currentPage) { zoomed = false }
 
     val current = list.getOrNull(pagerState.currentPage)
+    val coroutine = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var extracted by remember { mutableStateOf<String?>(null) }
+    var recognizing by remember { mutableStateOf(false) }
+    BackHandler(showInfo) { showInfo=false }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.refresh()
     }
 
+    if (showInfo && current != null) {
+        val m=current
+        val details by androidx.compose.runtime.produceState(emptyList<String>(),m.uri) { value=withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(android.provider.MediaStore.setRequireOriginal(m.uri))?.use { stream -> val ex=androidx.exifinterface.media.ExifInterface(stream); listOfNotNull(ex.getAttribute("Model"),ex.getAttribute("LensModel"),ex.getAttribute("FocalLength")?.let{"Focal length: $it"},ex.getAttribute("PhotographicSensitivity")?.let{"ISO $it"},ex.getAttribute("FNumber")?.let{"F/$it"},ex.getAttribute("ExposureTime")?.let{"Exposure: $it s"},ex.latLong?.let{"GPS: ${it[0]}, ${it[1]}"}) }.orEmpty() }.getOrDefault(emptyList()) } }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()) {
+            IconButton(onClick={showInfo=false}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+            AsyncImage(m.uri,null,Modifier.fillMaxWidth().height(320.dp),contentScale=ContentScale.Fit)
+            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text(Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG)))
+                Text(m.name);Text(m.bucketName);Text("${m.width} × ${m.height} · ${"%.2f".format(m.size/1024f/1024f)} MB · ${m.mime}")
+                details.forEach{Text(it)}
+            }
+        }
+        return
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pagerState,
@@ -126,6 +160,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         }
 
         if (current != null) {
+            if(!current.isVideo) IconButton(onClick={ if(!recognizing){recognizing=true;coroutine.launch { try { extracted=withContext(Dispatchers.IO){val b=com.lumio.gallery.data.readBitmap(ctx,current.uri,2048);val reader=com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS);try{reader.process(com.google.mlkit.vision.common.InputImage.fromBitmap(b,0)).await().text.ifBlank{"No text detected"}}finally{reader.close();b.recycle()}} }catch(_:Exception){extracted="Text extraction failed"}finally{recognizing=false} } } },modifier=Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).background(Color(0x66000000),CircleShape)) { Icon(Icons.Outlined.TextFields,"Extract text",tint=Color.White) }
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
                 shape = RoundedCornerShape(32.dp),
@@ -157,7 +192,8 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         }
     }
 
-    if (showInfo && current != null) {
+    if(extracted!=null) AlertDialog(onDismissRequest={extracted=null},title={Text("Extracted text")},text={SelectionContainer{Text(extracted.orEmpty(),modifier=Modifier.verticalScroll(rememberScrollState()))}},confirmButton={TextButton(onClick={clipboard.setText(AnnotatedString(extracted.orEmpty()));extracted=null}){Text("Copy")}},dismissButton={TextButton(onClick={extracted=null}){Text("Close")}})
+    if (false && showInfo && current != null) {
         AlertDialog(
             onDismissRequest = { showInfo = false },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } },
@@ -183,15 +219,15 @@ private fun ZoomImage(item: MediaItem, onZoomed: (Boolean) -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    val coroutine=rememberCoroutineScope()
 
     Box(
         Modifier.fillMaxSize()
             .onSizeChanged { size = it }
             .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = {
-                    scale = if (scale > 1f) 1f else 2.5f
-                    offset = Offset.Zero
-                    onZoomed(scale > 1f)
+                detectTapGestures(onDoubleTap = { point ->
+                    val from=scale;val target=if(from>1f)1f else 2.5f;val old=offset;val goal=if(target==1f)Offset.Zero else Offset((size.width/2f-point.x)*(target-1),(size.height/2f-point.y)*(target-1))
+                    coroutine.launch { onZoomed(true);animate(0f,1f,animationSpec=androidx.compose.animation.core.tween(260)){v,_->scale=from+(target-from)*v;offset=old+(goal-old)*v};onZoomed(target>1f) }
                 })
             }
             .pointerInput(Unit) {

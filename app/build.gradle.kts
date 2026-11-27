@@ -11,11 +11,21 @@ android {
         applicationId = "com.lumio.gallery"
         minSdk = 30
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
+    }
+    signingConfigs {
+        create("permanent") {
+            storeFile = file(System.getenv("LUMIO_KEYSTORE_PATH") ?: "missing-signing.p12")
+            storePassword = System.getenv("LUMIO_STORE_PASSWORD")
+            keyAlias = "lumio"
+            keyPassword = System.getenv("LUMIO_STORE_PASSWORD")
+            storeType = "PKCS12"
+        }
     }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("permanent")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

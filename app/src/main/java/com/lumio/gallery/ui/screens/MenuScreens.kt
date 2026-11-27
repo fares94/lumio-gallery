@@ -82,6 +82,11 @@ fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> U
         MenuRow(Icons.Outlined.Schedule, "Recent", items.size) { onScope("all") }
         MenuRow(Icons.Outlined.Category, "Shot types", null) { onShots() }
         MenuRow(Icons.Outlined.Lock, "Private album", null) { onPrivate() }
+        val context = LocalContext.current
+        Text("Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+        listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark").forEach { (key,label) ->
+            ListItem(headlineContent = { Text(label) }, leadingContent = { androidx.compose.material3.RadioButton(selected = com.lumio.gallery.ui.theme.Appearance.mode == key, onClick = { com.lumio.gallery.ui.theme.Appearance.set(context,key) }) }, modifier = Modifier.clickable { com.lumio.gallery.ui.theme.Appearance.set(context,key) })
+        }
         MenuRow(Icons.Outlined.Delete, "Recycle bin", trash.size) { onTrash() }
     }
 }

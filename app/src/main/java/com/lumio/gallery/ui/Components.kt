@@ -26,6 +26,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -261,13 +275,24 @@ fun MediaGrid(
     onClick: (MediaItem) -> Unit,
     onLongClick: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
-    bottomPadding: Dp = 120.dp
+    bottomPadding: Dp = 120.dp,
+    onScrollDirection: (Boolean) -> Unit = {}
 ) {
     var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
     val groups = remember(items) { items.groupBy { dayOf(it.dateMs) } }
+    val state = rememberLazyGridState()
+    val coroutine = rememberCoroutineScope()
+    var upward by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    val dates = remember(groups) { groups.flatMap { (d,l) -> List(l.size+1) { d } } }
+    LaunchedEffect(state) { var last=0; var offset=0; snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (i,o) -> if(i!=last||o!=offset){upward=i<last||(i==last&&o<offset);onScrollDirection(!upward);visible=true;last=i;offset=o} } }
+    LaunchedEffect(state.isScrollInProgress,dragging) { if(!state.isScrollInProgress&&!dragging){delay(1200);visible=false} }
+    BoxWithConstraints(modifier.fillMaxSize()) {
     LazyVerticalGrid(
+        state = state,
         columns = GridCells.Fixed(cols),
-        modifier = modifier.fillMaxSize().pinchColumns(cols, 2, 7) {
+        modifier = Modifier.fillMaxSize().pinchColumns(cols, 2, 7) {
             cols = it
             vm.setColumns(prefsKey, it)
         },
@@ -294,6 +319,16 @@ fun MediaGrid(
                 )
             }
         }
+    }
+    if (upward && state.firstVisibleItemIndex>0 && !selecting) Surface(modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=bottomPadding+8.dp).size(44.dp).clickable { coroutine.launch { state.animateScrollToItem(0) } },shape=CircleShape,color=MaterialTheme.colorScheme.surfaceContainerHigh) { Box(contentAlignment=Alignment.Center){Icon(Icons.Outlined.KeyboardArrowUp,"Scroll to top")} }
+    if ((visible||dragging) && dates.size>10 && !selecting) {
+        val fraction=state.firstVisibleItemIndex.toFloat()/(dates.size-1)
+        val y=(maxHeight-72.dp)*fraction
+        Row(Modifier.align(Alignment.TopEnd).offset(y=y).padding(end=3.dp),verticalAlignment=Alignment.CenterVertically) {
+            if(dragging) Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceContainerHigh){Text(dates.getOrNull(state.firstVisibleItemIndex)?.format(DateTimeFormatter.ofPattern(if(prefsKey=="pictures")"MMMM yyyy" else "d MMM yyyy",Locale.getDefault())).orEmpty(),modifier=Modifier.padding(8.dp))}
+            Box(Modifier.width(24.dp).height(64.dp).pointerInput(dates.size) { var f=0f;detectDragGestures(onDragStart={dragging=true;f=state.firstVisibleItemIndex.toFloat()/(dates.size-1)},onDrag={c,d->c.consume();f=(f+d.y/(maxHeight.toPx()-72.dp.toPx()).coerceAtLeast(1f)).coerceIn(0f,1f);coroutine.launch{state.scrollToItem((f*(dates.size-1)).toInt())}},onDragEnd={dragging=false},onDragCancel={dragging=false}) },contentAlignment=Alignment.Center) { Box(Modifier.width(10.dp).height(54.dp).clip(RoundedCornerShape(8.dp)).background(if(dragging)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)) }
+        }
+    }
     }
 }
 

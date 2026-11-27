@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -51,6 +52,10 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
+    var savedState by remember { mutableStateOf(PhotoEdit()) }
+    fun requestBack() { if (!busy) { if (edit != savedState) confirmExit=true else onBack() } }
+    BackHandler { requestBack() }
     var saveDialog by remember { mutableStateOf(false) }
     var format by remember { mutableStateOf(imageFormats.first()) }
     var quality by remember { mutableFloatStateOf(95f) }
@@ -85,7 +90,7 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
                         }
                     } finally { rendered.recycle(); original.recycle() }
                 }
-                message = if (copy) "Copy saved in Pictures/Lumio" else "Saved"; onSaved()
+                message = if (copy) "Copy saved in Pictures/Lumio" else "Saved"; savedState=state; onSaved()
             } catch (e: Exception) { message = "Save failed: ${e.message.orEmpty()}" } finally { busy = false }
         }
     }
@@ -94,7 +99,7 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
         else message = "Original unchanged"
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        ScreenHeader("Edit photo", onBack = onBack) {
+        ScreenHeader("Edit photo", onBack = { requestBack() }) {
             TextButton(enabled = !busy, onClick = { change(PhotoEdit()) }) { Text("Revert") }
             TextButton(enabled = !busy && source != null, onClick = {
                 if (imageFormats.none { it.mime == item.mime }) { message = "This format cannot be overwritten. Use Save as."; saveDialog = true }
@@ -109,7 +114,7 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
-            val b = preview
+            val b = if (tab == "Crop") source else preview
             if (b != null) {
                 val ratio = b.width.toFloat()/b.height
                 val w = minOf(maxWidth,maxHeight*ratio)
@@ -119,7 +124,7 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
                     if (tab == "Draw") Canvas(Modifier.fillMaxSize().pointerInput(inkColor,inkWidth,opacity,erasing) {
                         detectDragGestures(onDragStart = { active = listOf((it.x/size.width).coerceIn(0f,1f) to (it.y/size.height).coerceIn(0f,1f)) }, onDrag = { p,_ -> p.consume(); active = active + ((p.position.x/size.width).coerceIn(0f,1f) to (p.position.y/size.height).coerceIn(0f,1f)) }, onDragEnd = { if (active.size > 1) change(edit.copy(strokes=edit.strokes+InkStroke(active,inkColor.copy(alpha=opacity).toArgb(),inkWidth,erasing))); active=emptyList() }, onDragCancel = { active=emptyList() })
                     }) { active.zipWithNext().forEach { (a,b) -> drawLine(if (erasing) Color.Gray else inkColor.copy(alpha=opacity),Offset(a.first*size.width,a.second*size.height),Offset(b.first*size.width,b.second*size.height),inkWidth*minOf(size.width,size.height),cap=androidx.compose.ui.graphics.StrokeCap.Round) } }
-                    if (tab == "Crop") Canvas(Modifier.fillMaxSize()) { for (i in 1..2) { val x=size.width*i/3; val y=size.height*i/3; drawLine(Color.White.copy(alpha=.45f),Offset(x,0f),Offset(x,size.height)); drawLine(Color.White.copy(alpha=.45f),Offset(0f,y),Offset(size.width,y)) } }
+                    if (tab == "Crop") CropOverlay(edit) { change(it) }
                 }
             } else if (message.isEmpty()) CircularProgressIndicator()
         }
@@ -137,8 +142,7 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
                         TextButton(onClick={change(edit.copy(mirror=!edit.mirror))}){Text("Flip")}
                         TextButton(onClick={change(edit.copy(left=0f,top=0f,right=1f,bottom=1f))}){Text("Reset crop")}
                     }
-                    Text("Left / Right"); Slider(edit.left,{change(edit.copy(left=it.coerceAtMost(edit.right-.05f)))},valueRange=0f..0.95f); Slider(edit.right,{change(edit.copy(right=it.coerceAtLeast(edit.left+.05f)))},valueRange=.05f..1f)
-                    Text("Top / Bottom"); Slider(edit.top,{change(edit.copy(top=it.coerceAtMost(edit.bottom-.05f)))},valueRange=0f..0.95f); Slider(edit.bottom,{change(edit.copy(bottom=it.coerceAtLeast(edit.top+.05f)))},valueRange=.05f..1f)
+                    Row { listOf("1:1" to 1f,"4:3" to 4f/3f,"16:9" to 16f/9f).forEach { (label,r) -> TextButton(onClick={source?.let { b -> val aspect=b.width.toFloat()/b.height; val w=(r/aspect).coerceAtMost(1f); val h=(aspect/r).coerceAtMost(1f); change(edit.copy(left=(1-w)/2,top=(1-h)/2,right=(1+w)/2,bottom=(1+h)/2)) }}){Text(label)} } }
                 }
                 "Resize" -> { Text("${edit.scale}%  ·  ${preview?.width ?: 0} × ${preview?.height ?: 0} preview"); Slider(edit.scale.toFloat(),{change(edit.copy(scale=it.toInt()))},valueRange=20f..100f,steps=3) }
                 "Filters" -> Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { TextButton(onClick={change(edit.copy(saturation=1f,contrast=1f,brightness=0f))}){Text("Original")}; TextButton(onClick={change(edit.copy(saturation=0f))}){Text("B&W")}; TextButton(onClick={change(edit.copy(saturation=1.5f,contrast=1.1f))}){Text("Vivid")} }
@@ -149,5 +153,22 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
             }
         }
     }
+    if (confirmExit) AlertDialog(onDismissRequest={confirmExit=false},title={Text("Unsaved changes")},text={Text("Save changes before leaving?")},confirmButton={TextButton(onClick={confirmExit=false;saveDialog=true}){Text("Save")}},dismissButton={Row{TextButton(onClick={confirmExit=false}){Text("Cancel")};TextButton(onClick={confirmExit=false;onBack()}){Text("Discard")}}})
     if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})
+}
+
+@Composable
+private fun CropOverlay(edit:PhotoEdit,onChange:(PhotoEdit)->Unit) {
+    val latest by rememberUpdatedState(edit)
+    val callback by rememberUpdatedState(onChange)
+    var draft by remember { mutableStateOf<PhotoEdit?>(null) }
+    Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+        var handleX=0;var handleY=0
+        detectDragGestures(onDragStart={ p -> val e=latest;draft=e;val x=p.x/size.width;val y=p.y/size.height;handleX=when{ kotlin.math.abs(x-e.left)<.12f -> -1;kotlin.math.abs(x-e.right)<.12f -> 1;else->0};handleY=when{kotlin.math.abs(y-e.top)<.12f -> -1;kotlin.math.abs(y-e.bottom)<.12f -> 1;else->0} },onDrag={ c,d -> c.consume();val e=draft?:latest;val dx=d.x/size.width;val dy=d.y/size.height;draft=if(handleX==0&&handleY==0){val x=dx.coerceIn(-e.left,1-e.right);val y=dy.coerceIn(-e.top,1-e.bottom);e.copy(left=e.left+x,right=e.right+x,top=e.top+y,bottom=e.bottom+y)}else e.copy(left=if(handleX==-1)(e.left+dx).coerceIn(0f,e.right-.05f)else e.left,right=if(handleX==1)(e.right+dx).coerceIn(e.left+.05f,1f)else e.right,top=if(handleY==-1)(e.top+dy).coerceIn(0f,e.bottom-.05f)else e.top,bottom=if(handleY==1)(e.bottom+dy).coerceIn(e.top+.05f,1f)else e.bottom) },onDragEnd={draft?.let(callback);draft=null},onDragCancel={draft=null})
+    }) {
+        val e=draft?:edit;val l=e.left*size.width;val r=e.right*size.width;val t=e.top*size.height;val b=e.bottom*size.height;val shade=Color.Black.copy(alpha=.65f)
+        drawRect(shade,Offset.Zero,androidx.compose.ui.geometry.Size(size.width,t));drawRect(shade,Offset(0f,b),androidx.compose.ui.geometry.Size(size.width,size.height-b));drawRect(shade,Offset(0f,t),androidx.compose.ui.geometry.Size(l,b-t));drawRect(shade,Offset(r,t),androidx.compose.ui.geometry.Size(size.width-r,b-t));drawRect(Color.White,Offset(l,t),androidx.compose.ui.geometry.Size(r-l,b-t),style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        for(i in 1..2){val x=l+(r-l)*i/3;val y=t+(b-t)*i/3;drawLine(Color.White.copy(alpha=.5f),Offset(x,t),Offset(x,b));drawLine(Color.White.copy(alpha=.5f),Offset(l,y),Offset(r,y))}
+        for(x in listOf(l,r))for(y in listOf(t,b))drawCircle(Color.White,5.dp.toPx(),Offset(x,y))
+    }
 }

@@ -25,6 +25,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.*
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.*
@@ -66,7 +74,13 @@ fun ScopeScreen(
     val albums by vm.localAlbums.collectAsState()
     val records by vm.searchRecords.collectAsState()
     val album = albums.firstOrNull { it.id == scope }
-    val list = remember(items, favs, scope, albums, records) { vm.albumItems(scope, items, favs, records, albums) }
+    var localQuery by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var order by remember { mutableStateOf("Newest") }
+    var options by remember { mutableStateOf(false) }
+    var sortDialog by remember { mutableStateOf(false) }
+    var slideshow by remember { mutableStateOf(false) }
+    val list = remember(items, favs, scope, albums, records,localQuery,order) { val l=vm.albumItems(scope, items, favs, records, albums).filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name"->l.sortedBy{it.name.lowercase()};else->l.sortedByDescending{it.dateMs}} }
     var adding by remember { mutableStateOf(false) }
     var addIds by remember { mutableStateOf(setOf<Long>()) }
     var creating by remember { mutableStateOf(false) }
@@ -120,8 +134,18 @@ fun ScopeScreen(
                     onBack = if (isTab) null else onBack
                 ) {
                     if (album?.kind == "album") IconButton(onClick = { adding = true; addIds = emptySet() }) { Icon(Icons.Outlined.Add, "Add items") }
-                    IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") }
+                    IconButton(onClick = { if(isTab)onSearch() else {searching=!searching;if(!searching)localQuery=""} }) { Icon(Icons.Outlined.Search, "Search") }
+                    if(!isTab) Box { IconButton(onClick={options=true}){Icon(Icons.Outlined.MoreVert,"Album options")};DropdownMenu(options,{options=false}) {
+                        DropdownMenuItem(text={Text("Select")},onClick={options=false;selecting=true})
+                        if(album?.kind=="album")DropdownMenuItem(text={Text("Add items")},onClick={options=false;adding=true;addIds=emptySet()})
+                        DropdownMenuItem(text={Text("Create")},onClick={options=false;selecting=true;selected=list.map{it.id}.toSet();creating=true})
+                        DropdownMenuItem(text={Text("Sort")},onClick={options=false;sortDialog=true})
+                        DropdownMenuItem(text={Text("Start slideshow")},onClick={options=false;slideshow=true})
+                        DropdownMenuItem(text={Text("Album settings")},onClick={options=false;sortDialog=true})
+                    } }
                 }
+                if(searching) OutlinedTextField(localQuery,{localQuery=it},modifier=Modifier.fillMaxWidth().padding(12.dp),placeholder={Text("Search this album")},singleLine=true)
+                if(!isTab&&!searching&&list.isNotEmpty()) AsyncImage(list.first().uri,null,Modifier.fillMaxWidth().height(160.dp),contentScale=ContentScale.Crop)
                 if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
             }
             if (list.isEmpty()) {
@@ -135,7 +159,8 @@ fun ScopeScreen(
                     selecting = selecting,
                     selected = selected,
                     onClick = { if (selecting) toggle(it) else onOpen(it) },
-                    onLongClick = { selecting = true; toggle(it) }
+                    onLongClick = { selecting = true; toggle(it) },
+                    onScrollDirection = { if(isTab && !selecting) setNavHidden(it) }
                 )
             }
         }
@@ -151,6 +176,8 @@ fun ScopeScreen(
             )
         }
     }
+    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Newest","Oldest","Name").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
+    if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
         Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
         listOf("GIF", "Collage", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable { creating = false; exportKind = kind }) }
@@ -177,4 +204,16 @@ fun ScopeScreen(
             MediaGrid(items, favs, "album_picker", vm, true, addIds, onClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, onLongClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, bottomPadding = 8.dp)
         }
     }, confirmButton = { TextButton(enabled = addIds.isNotEmpty(), onClick = { vm.addToAlbum(scope, items.filter { it.id in addIds }.map { it.uri.toString() }.toSet()); adding = false }) { Text("Add ${addIds.size}") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun AlbumSlideshow(photos:List<MediaItem>,onClose:()->Unit) {
+    var page by remember { mutableStateOf(0) };var seconds by remember { mutableStateOf(3f) };var paused by remember { mutableStateOf(false) }
+    LaunchedEffect(page,seconds,paused){if(!paused&&photos.size>1){delay((seconds*1000).toLong());page=(page+1)%photos.size}}
+    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            if(photos.isNotEmpty()) Crossfade(targetState=page,modifier=Modifier.weight(1f),label="slideshow"){p->AsyncImage(photos[p].uri,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)} else Text("No photos")
+            Text("${seconds.toInt()} seconds");Slider(seconds,{seconds=it},valueRange=1f..10f);Row{TextButton(onClick={paused=!paused}){Text(if(paused)"Resume" else "Pause")};TextButton(onClick=onClose){Text("Close")}}
+        }
+    }
 }

@@ -10,7 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
-fun isCharging(context: Context): Boolean = context.getSystemService(BatteryManager::class.java)?.isCharging == true
+fun isCharging(context: Context): Boolean = (context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
 
 class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -26,7 +26,7 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (android.os.SystemClock.elapsedRealtime() - start > 7 * 60 * 1000L) return@withLock Result.retry()
         }
         Result.success()
-        } finally { index.close() }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { Result.retry() } finally { index.close() }
         }
     }
     companion object {

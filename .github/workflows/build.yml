@@ -16,9 +16,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
-      - name: Build debug APK
-        run: gradle testDebugUnitTest assembleDebug --stacktrace
+      - name: Build signed release APK
+        env:
+          LUMIO_KEYSTORE_BASE64: ${{ secrets.LUMIO_KEYSTORE_BASE64 }}
+          LUMIO_STORE_PASSWORD: ${{ secrets.LUMIO_STORE_PASSWORD }}
+        run: |
+          test -n "$LUMIO_KEYSTORE_BASE64" && test -n "$LUMIO_STORE_PASSWORD"
+          export LUMIO_KEYSTORE_PATH="$RUNNER_TEMP/lumio-release.p12"
+          printf '%s' "$LUMIO_KEYSTORE_BASE64" | base64 --decode > "$LUMIO_KEYSTORE_PATH"
+          chmod 600 "$LUMIO_KEYSTORE_PATH"
+          trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
+          gradle testDebugUnitTest assembleRelease --stacktrace
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$signer" verify --print-certs app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: LumioGallery-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: LumioGallery-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
