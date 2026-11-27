@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -100,7 +101,7 @@ fun AlbumCard(name: String, count: Int, cover: MediaItem?, aspect: Float, onClic
 }
 
 @Composable
-fun AlbumsScreen(vm: GalleryViewModel, onOpen: (String) -> Unit) {
+fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     var cols by remember { mutableIntStateOf(vm.columns("albums", 3)) }
@@ -114,8 +115,9 @@ fun AlbumsScreen(vm: GalleryViewModel, onOpen: (String) -> Unit) {
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader(title = "Albums", subtitle = "${essentialsAll.size + othersAll.size} albums") {
+            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, contentDescription = "Search")
+                Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.FilterList, contentDescription = "Filter albums")
             }
         }
         if (searching) {
@@ -164,7 +166,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onOpen: (String) -> Unit) {
 }
 
 @Composable
-fun CollectionsScreen(vm: GalleryViewModel, onOpen: (String) -> Unit) {
+fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val entries = remember(items, favs) {
@@ -175,7 +177,7 @@ fun CollectionsScreen(vm: GalleryViewModel, onOpen: (String) -> Unit) {
             }.filter { it.count > 0 }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader(title = "Collections")
+        ScreenHeader(title = "Collections") { IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") } }
         if (entries.isEmpty()) {
             EmptyState("No collections yet")
         } else {

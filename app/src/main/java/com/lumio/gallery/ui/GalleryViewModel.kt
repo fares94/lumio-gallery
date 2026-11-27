@@ -16,10 +16,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import com.lumio.gallery.data.SearchRecord
 
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = MediaRepository(app)
     private val prefs = Prefs(app)
+    val searchIndex = com.lumio.gallery.data.OfflineSearchIndex(app)
+    private val _searchResults = MutableStateFlow<List<Long>>(emptyList())
+    val searchResults = _searchResults.asStateFlow()
+    fun setSearchResults(items: List<MediaItem>) { _searchResults.value = items.map { it.id } }
+    private val _searchRecords = MutableStateFlow<Map<Long, SearchRecord>>(emptyMap())
+    val searchRecords = _searchRecords.asStateFlow()
+    private val _indexProgress = MutableStateFlow(0)
+    val indexProgress = _indexProgress.asStateFlow()
+    private var indexJob: Job? = null
+
+    private fun indexPhotos(items: List<MediaItem>) {
+        indexJob?.cancel()
+        indexJob = viewModelScope.launch(Dispatchers.IO) {
+            val records = HashMap<Long, SearchRecord>()
+            items.forEachIndexed { i, item ->
+                ensureActive()
+                records[item.id] = searchIndex.index(item)
+                if (i % 20 == 0 || i == items.lastIndex) {
+                    _searchRecords.value = records.toMap()
+                    _indexProgress.value = i + 1
+                }
+            }
+        }
+    }
 
     private val _items = MutableStateFlow<List<MediaItem>>(emptyList())
     val items: StateFlow<List<MediaItem>> = _items.asStateFlow()
@@ -45,6 +72,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 _items.value = repo.load(false)
                 _trash.value = repo.load(true)
+                indexPhotos(_items.value)
             } catch (_: SecurityException) {
                 // permission not granted yet
             }
@@ -74,6 +102,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         MediaStore.createDeleteRequest(cr, list.map { it.uri }).intentSender
 
     override fun onCleared() {
+        searchIndex.close()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
     }
 }

@@ -74,7 +74,11 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onBack: () 
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
-    val list = remember(items, scope) { scopeItems(scope, items, favs) }
+    val searchResults by vm.searchResults.collectAsState()
+    val list = remember(items, scope, favs, searchResults) {
+        if (scope == "search") { val byId = items.associateBy { it.id }; searchResults.mapNotNull { byId[it] } }
+        else scopeItems(scope, items, favs)
+    }
 
     LaunchedEffect(list.isEmpty(), items.isEmpty()) {
         if (list.isEmpty() && items.isNotEmpty()) onBack()

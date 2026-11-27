@@ -30,6 +30,7 @@ import com.lumio.gallery.ui.screens.ScopeScreen
 import com.lumio.gallery.ui.screens.ShotTypesScreen
 import com.lumio.gallery.ui.screens.TrashScreen
 import com.lumio.gallery.ui.screens.ViewerScreen
+import com.lumio.gallery.ui.screens.SearchScreen
 
 private val TAB_ROUTES = setOf("pictures", "albums", "collections", "menu")
 
@@ -54,10 +55,11 @@ fun GalleryApp(vm: GalleryViewModel) {
             popExitTransition = { fadeOut(tween(150)) }
         ) {
             composable("pictures") {
-                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("all", it.id) })
+                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("all", it.id) }, onSearch = { nav.navigate("search") })
             }
-            composable("albums") { AlbumsScreen(vm) { openScope(it) } }
-            composable("collections") { CollectionsScreen(vm) { openScope(it) } }
+            composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
+            composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
+            composable("search") { SearchScreen(vm, { nav.popBackStack() }) { openViewer("search", it.id) } }
             composable("menu") {
                 MenuScreen(
                     vm,
@@ -71,7 +73,7 @@ fun GalleryApp(vm: GalleryViewModel) {
                 arguments = listOf(navArgument("scope") { type = NavType.StringType })
             ) { e ->
                 val s = e.arguments?.getString("scope") ?: "all"
-                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer(s, it.id) })
+                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer(s, it.id) }, onSearch = { nav.navigate("search") })
             }
             composable(
                 "viewer/{scope}/{id}",

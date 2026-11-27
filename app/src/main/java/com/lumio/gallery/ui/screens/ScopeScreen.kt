@@ -19,6 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
@@ -37,7 +41,8 @@ fun ScopeScreen(
     isTab: Boolean,
     setNavHidden: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onOpen: (MediaItem) -> Unit
+    onOpen: (MediaItem) -> Unit,
+    onSearch: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
@@ -75,7 +80,7 @@ fun ScopeScreen(
                     title = scopeTitle(scope, items),
                     subtitle = "${list.size} items",
                     onBack = if (isTab) null else onBack
-                )
+                ) { IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") } }
             }
             if (list.isEmpty()) {
                 EmptyState()
