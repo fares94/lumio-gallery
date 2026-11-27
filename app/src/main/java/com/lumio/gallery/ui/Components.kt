@@ -42,6 +42,8 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -326,7 +328,7 @@ private fun ActionButton(icon: ImageVector, label: String, enabled: Boolean, onC
     val tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     Column(
         Modifier.clip(RoundedCornerShape(20.dp)).clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = label, tint = tint)
@@ -340,7 +342,9 @@ fun SelectionBar(
     enabled: Boolean,
     onShare: () -> Unit,
     onFavorite: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onCreate: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null
 ) {
     Surface(
         modifier = modifier.navigationBarsPadding().padding(16.dp),
@@ -349,9 +353,11 @@ fun SelectionBar(
         shadowElevation = 8.dp
     ) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onCreate != null) ActionButton(Icons.Outlined.Add, "Create", enabled, onCreate)
             ActionButton(Icons.Outlined.Share, "Share", enabled, onShare)
             ActionButton(Icons.Outlined.FavoriteBorder, "Favourite", enabled, onFavorite)
             ActionButton(Icons.Outlined.Delete, "Delete", enabled, onDelete)
+            if (onMore != null) ActionButton(Icons.Outlined.MoreVert, "More", enabled, onMore)
         }
     }
 }

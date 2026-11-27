@@ -17,12 +17,50 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import com.lumio.gallery.data.IndexWorker
+import com.lumio.gallery.data.IndexUpdates
+import kotlinx.coroutines.flow.sample
 import com.lumio.gallery.data.SearchRecord
+import com.lumio.gallery.data.AlbumStore
+import com.lumio.gallery.data.LocalAlbum
+import com.lumio.gallery.data.matchesSearch
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = MediaRepository(app)
     private val prefs = Prefs(app)
+    private val albumStore = AlbumStore(app)
+    private val _localAlbums = MutableStateFlow(albumStore.albums())
+    val localAlbums = _localAlbums.asStateFlow()
+    private val _hiddenAlbums = MutableStateFlow(albumStore.hidden())
+    val hiddenAlbums = _hiddenAlbums.asStateFlow()
+    private val _essentialAlbums = MutableStateFlow(albumStore.essentials())
+    val essentialAlbums = _essentialAlbums.asStateFlow()
+    fun createAlbum(name: String, kind: String, query: String = "", members: Set<String> = emptySet()) {
+        if (name.isBlank()) return
+        _localAlbums.value = _localAlbums.value + albumStore.create(name, kind, query, members)
+        albumStore.save(_localAlbums.value)
+    }
+    fun addToAlbum(id: String, members: Set<String>) {
+        _localAlbums.value = _localAlbums.value.map { if (it.id == id) it.copy(members = it.members + members) else it }
+        albumStore.save(_localAlbums.value)
+    }
+    fun setHiddenAlbums(ids: Set<String>) { _hiddenAlbums.value = ids; albumStore.setHidden(ids) }
+    fun setEssentialAlbums(ids: Set<String>) { _essentialAlbums.value = ids; albumStore.setEssentials(ids) }
+    fun albumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> {
+        if (scope == "duplicates") return items.filter { records[it.id]?.exactHash?.isNotEmpty() == true }.groupBy { records[it.id]!!.exactHash }.values.flatMap { it.drop(1) }
+        val album = albums.firstOrNull { it.id == scope } ?: return scopeItems(scope, items, favs)
+        return when (album.kind) {
+            "auto" -> items.filter { matchesSearch(it, records[it.id], album.query, it.id in favs) }
+            "album" -> items.filter { it.uri.toString() in album.members }
+            "group" -> items.filter { item -> album.members.any { member ->
+                val child = albums.firstOrNull { it.id == member }
+                if (child?.kind == "group") false else albumItems(member, listOf(item), favs, records, albums).isNotEmpty()
+            } }
+            else -> emptyList()
+        }
+    }
     val searchIndex = com.lumio.gallery.data.OfflineSearchIndex(app)
     private val _searchResults = MutableStateFlow<List<Long>>(emptyList())
     val searchResults = _searchResults.asStateFlow()
@@ -36,17 +74,12 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private fun indexPhotos(items: List<MediaItem>) {
         indexJob?.cancel()
         indexJob = viewModelScope.launch(Dispatchers.IO) {
-            val records = HashMap<Long, SearchRecord>()
-            items.forEachIndexed { i, item ->
-                ensureActive()
-                records[item.id] = searchIndex.index(item)
-                if (i % 20 == 0 || i == items.lastIndex) {
-                    _searchRecords.value = records.toMap()
-                    _indexProgress.value = i + 1
-                }
-            }
+            IndexWorker.schedule(getApplication<Application>())
+            loadSearchCache(items)
         }
     }
+    private fun loadSearchCache(items: List<MediaItem>) { val records=searchIndex.snapshot(items);_searchRecords.value=records;_indexProgress.value=records.size }
+    fun forgetIndex(items: List<MediaItem>) { viewModelScope.launch(Dispatchers.IO) { searchIndex.forget(items); loadSearchCache(_items.value.filterNot { it in items }) } }
 
     private val _items = MutableStateFlow<List<MediaItem>>(emptyList())
     val items: StateFlow<List<MediaItem>> = _items.asStateFlow()
@@ -65,6 +98,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         app.contentResolver.registerContentObserver(
             MediaStore.Files.getContentUri("external"), true, observer
         )
+        viewModelScope.launch(Dispatchers.IO) { IndexUpdates.revision.sample(2000).collect { loadSearchCache(_items.value) } }
     }
 
     fun refresh() {
@@ -123,6 +157,7 @@ fun scopeItems(scope: String, items: List<MediaItem>, favs: Set<Long>): List<Med
 }
 
 fun scopeTitle(scope: String, items: List<MediaItem>): String = when {
+    scope == "duplicates" -> "Duplicate photos"
     scope == "all" -> "Pictures"
     scope == "fav" -> "Favourites"
     scope == "videos" -> "Videos"

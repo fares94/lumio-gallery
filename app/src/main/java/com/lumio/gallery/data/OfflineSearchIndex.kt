@@ -1,6 +1,9 @@
 package com.lumio.gallery.data
 
 import android.content.Context
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -14,6 +17,10 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.security.MessageDigest
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -21,26 +28,54 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-data class SearchRecord(val text: String = "", val hash: Long? = null)
+data class SearchRecord(val text: String = "", val hash: Long? = null, val exactHash: String = "")
+
+object IndexUpdates { val revision = MutableStateFlow(0L) }
+private class IndexDb(context: Context) : SQLiteOpenHelper(context,"lumio_search.db",null,1) {
+    override fun onCreate(db:SQLiteDatabase) { db.execSQL("CREATE TABLE records (k TEXT PRIMARY KEY, uri TEXT NOT NULL, words TEXT NOT NULL, hash INTEGER, exact TEXT NOT NULL)");db.execSQL("CREATE INDEX uri_idx ON records(uri)") }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {}
+}
 
 class OfflineSearchIndex(private val context: Context) {
     private val prefs = context.getSharedPreferences("offline_search_v1", Context.MODE_PRIVATE)
+    private val db = IndexDb(context.applicationContext)
     private val labeler by lazy { ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS) }
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
-    private fun key(item: MediaItem) = "${item.uri}:${item.dateMs}:${item.size}"
+    private fun key(item: MediaItem) = "v2:${item.uri}:${item.dateMs}:${item.size}:${item.modifiedSeconds}"
+    fun snapshot(items: List<MediaItem>): Map<Long, SearchRecord> {
+        val byKey = items.associateBy { key(it) };val result=HashMap<Long,SearchRecord>()
+        db.readableDatabase.query("records",arrayOf("k","words","hash","exact"),null,null,null,null,null).use { c -> while(c.moveToNext()) byKey[c.getString(0)]?.let { result[it.id]=SearchRecord(c.getString(1),if(c.isNull(2))null else c.getLong(2),c.getString(3)) } }
+        items.forEach { item -> if(item.id !in result) legacy(item)?.let { result[item.id]=it } }
+        return result
+    }
+
+    private fun legacy(item:MediaItem):SearchRecord? = try { prefs.getString("${item.uri}:${item.dateMs}:${item.size}",null)?.let { raw -> JSONObject(raw).let { SearchRecord(it.optString("text"),if(it.has("hash"))it.getLong("hash") else null) } } }catch(_:Exception){null}
 
     fun cached(item: MediaItem): SearchRecord? = try {
-        prefs.getString(key(item), null)?.let { raw ->
-            val j = JSONObject(raw)
-            SearchRecord(j.optString("text"), if (j.has("hash")) j.getLong("hash") else null)
-        }
+        db.readableDatabase.query("records",arrayOf("words","hash","exact"),"k=?",arrayOf(key(item)),null,null,null).use { c -> if(c.moveToFirst()) SearchRecord(c.getString(0),if(c.isNull(1))null else c.getLong(1),c.getString(2)) else null }
     } catch (_: Exception) { null }
 
     suspend fun index(item: MediaItem): SearchRecord {
         cached(item)?.let { return it }
+        suspend fun checkCharging() { currentCoroutineContext().ensureActive(); if(!isCharging(context)) throw CancellationException("Charging stopped") }
+        checkCharging()
         val words = mutableListOf<String>()
         var hash: Long? = null
+        var exact = ""
         if (!item.isVideo) {
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                    val bytes = ByteArray(65536)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (!isCharging(context)) throw CancellationException("Charging stopped")
+                        val read = stream.read(bytes); if (read < 0) break
+                        digest.update(bytes, 0, read)
+                    }
+                    exact = digest.digest().joinToString("") { "%02x".format(it) }
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             try {
                 val uri = try { MediaStore.setRequireOriginal(item.uri) } catch (_: Exception) { item.uri }
                 context.contentResolver.openInputStream(uri)?.use { input ->
@@ -54,6 +89,7 @@ class OfflineSearchIndex(private val context: Context) {
                     }
                 }
             } catch (_: Exception) { /* location unavailable */ }
+            checkCharging()
             val bitmap = try { context.contentResolver.loadThumbnail(item.uri, Size(1024, 1024), null) } catch (_: Exception) { null }
             if (bitmap != null) {
                 try {
@@ -61,14 +97,16 @@ class OfflineSearchIndex(private val context: Context) {
                     val image = InputImage.fromBitmap(bitmap, 0)
                     try { words.addAll(labeler.process(image).await().map { it.text }) }
                     catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                    checkCharging()
                     try { words.add(recognizer.process(image).await().text) }
                     catch (e: CancellationException) { throw e } catch (_: Exception) { }
                 } finally { /* tasks may still use bitmap after cancellation; let GC release it */ }
             }
         }
-        val record = SearchRecord(words.joinToString(" "), hash)
-        val json = JSONObject().put("text", record.text).apply { hash?.let { put("hash", it) } }
-        prefs.edit().putString(key(item), json.toString()).apply()
+        checkCharging()
+        val record = SearchRecord(words.joinToString(" "), hash, exact)
+        db.writableDatabase.insertWithOnConflict("records",null,ContentValues().apply { put("k",key(item));put("uri",item.uri.toString());put("words",record.text);hash?.let{put("hash",it)};put("exact",exact) },SQLiteDatabase.CONFLICT_REPLACE)
+        IndexUpdates.revision.value = IndexUpdates.revision.value + 1
         return record
     }
 
@@ -77,7 +115,10 @@ class OfflineSearchIndex(private val context: Context) {
         decoder.setTargetSize(9, 8)
     })
 
-    fun close() { /* clients live for the ViewModel lifetime */ }
+    fun forget(items:List<MediaItem>) {
+        val edit=prefs.edit();items.forEach { item -> db.writableDatabase.delete("records","uri=?",arrayOf(item.uri.toString()));prefs.all.keys.filter{it.startsWith("${item.uri}:")}.forEach{edit.remove(it)} };edit.apply();IndexUpdates.revision.value=IndexUpdates.revision.value+1
+    }
+    fun close() { db.close() }
 }
 
 fun visualHash(bitmap: Bitmap): Long {

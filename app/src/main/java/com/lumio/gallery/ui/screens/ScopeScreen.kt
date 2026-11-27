@@ -23,6 +23,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.fragment.app.FragmentActivity
+import com.lumio.gallery.data.CreateTools
+import com.lumio.gallery.data.PrivateVault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
@@ -35,6 +50,7 @@ import com.lumio.gallery.ui.scopeTitle
 import com.lumio.gallery.ui.shareItems
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun ScopeScreen(
     vm: GalleryViewModel,
     scope: String,
@@ -47,7 +63,29 @@ fun ScopeScreen(
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
-    val list = remember(items, favs, scope) { scopeItems(scope, items, favs) }
+    val albums by vm.localAlbums.collectAsState()
+    val records by vm.searchRecords.collectAsState()
+    val album = albums.firstOrNull { it.id == scope }
+    val list = remember(items, favs, scope, albums, records) { vm.albumItems(scope, items, favs, records, albums) }
+    var adding by remember { mutableStateOf(false) }
+    var addIds by remember { mutableStateOf(setOf<Long>()) }
+    var creating by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var exportKind by remember { mutableStateOf("") }
+    var columns by remember { mutableStateOf(2) }
+    var frameDelay by remember { mutableStateOf(500) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var confirmPrivate by remember { mutableStateOf(false) }
+    var targetAlbum by remember { mutableStateOf(false) }
+    val coroutine = rememberCoroutineScope()
+    var awaitingRemoval by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val vaultDelete = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) vm.forgetIndex(awaitingRemoval)
+        awaitingRemoval = emptyList()
+        message = if (r.resultCode == android.app.Activity.RESULT_OK) "Moved to encrypted private album" else "Encrypted copy saved; original was not removed"
+        vm.refresh()
+    }
 
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<Long>()) }
@@ -77,13 +115,17 @@ fun ScopeScreen(
                 )
             } else {
                 ScreenHeader(
-                    title = scopeTitle(scope, items),
+                    title = album?.name ?: scopeTitle(scope, items),
                     subtitle = "${list.size} items",
                     onBack = if (isTab) null else onBack
-                ) { IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") } }
+                ) {
+                    if (album?.kind == "album") IconButton(onClick = { adding = true; addIds = emptySet() }) { Icon(Icons.Outlined.Add, "Add items") }
+                    IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") }
+                }
+                if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
             }
             if (list.isEmpty()) {
-                EmptyState()
+                EmptyState(if (scope == "duplicates") "No indexed exact duplicates. Indexing runs while charging." else "Nothing here yet")
             } else {
                 MediaGrid(
                     items = list,
@@ -105,8 +147,34 @@ fun ScopeScreen(
                 onFavorite = { vm.toggleFav(selected); exitSelection() },
                 onDelete = {
                     launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(chosen)).build())
-                }
+                }, onCreate = { creating = true }, onMore = { more = true }
             )
         }
     }
+    if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
+        Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
+        listOf("GIF", "Collage", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable { creating = false; exportKind = kind }) }
+    }
+    if (exportKind.isNotEmpty()) AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
+        Column { Text("${chosen.count { !it.isVideo }} selected photos. Videos are not included."); if(exportKind=="Collage") { Text("Columns: $columns"); Slider(columns.toFloat(),{columns=it.toInt()},valueRange=1f..4f,steps=2) }; if(exportKind=="GIF") { Text("Frame delay: $frameDelay ms"); Slider(frameDelay.toFloat(),{frameDelay=it.toInt()},valueRange=100f..2000f) } }
+    }, confirmButton = { TextButton(enabled = !busy && chosen.any { !it.isVideo }, onClick = {
+        val selection=chosen;val kind=exportKind;busy=true;exportKind="";message="Creating $kind…"
+        coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind,columns,frameDelay) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
+    }) { Text("Create") } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text("Cancel") } })
+    if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
+        ListItem(headlineContent={Text("Add to album")},modifier=Modifier.clickable{more=false;targetAlbum=true})
+        ListItem(headlineContent={Text("Add to favourites")},modifier=Modifier.clickable{more=false;vm.toggleFav(selected);exitSelection()})
+        ListItem(headlineContent={Text("Move to private album")},modifier=Modifier.clickable{more=false;confirmPrivate=true})
+    }
+    if(targetAlbum) AlertDialog(onDismissRequest={targetAlbum=false},title={Text("Add to album")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())) { albums.filter{it.kind=="album"}.forEach{a->ListItem(headlineContent={Text(a.name)},modifier=Modifier.clickable{vm.addToAlbum(a.id,chosen.map{it.uri.toString()}.toSet());targetAlbum=false;exitSelection()})};if(albums.none{it.kind=="album"})Text("Create an Album first") }},confirmButton={TextButton(onClick={targetAlbum=false}){Text("Close")}})
+    if(confirmPrivate) AlertDialog(onDismissRequest={confirmPrivate=false},title={Text("Move to private album?")},text={Text("Encrypt selected media with your device lock, then confirm removal of the originals. If you cancel removal, encrypted copies are retained.")},confirmButton={TextButton(onClick={
+        confirmPrivate=false;val activity=ctx as? FragmentActivity;val selection=chosen
+        if(activity==null){message="Authentication unavailable"}else authenticateVault(activity,{coroutine.launch {busy=true;try { val vault=PrivateVault(ctx);val saved=withContext(Dispatchers.IO){selection.mapNotNull{m->runCatching{vault.add(m);m}.getOrNull()}};if(saved.isEmpty())message="No media encrypted" else {message="${saved.size} items encrypted";awaitingRemoval=saved;vaultDelete.launch(IntentSenderRequest.Builder(vm.deleteForeverIntent(saved)).build())};exitSelection()}catch(e:Exception){message="Private album: ${e.message.orEmpty()}"}finally{busy=false}}},{message=it})
+    }){Text("Continue")}},dismissButton={TextButton(onClick={confirmPrivate=false}){Text("Cancel")}})
+    if(busy) AlertDialog(onDismissRequest={},title={Text("Working locally")},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
+    if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add items") }, text = {
+        Box(Modifier.fillMaxSize().padding(2.dp)) {
+            MediaGrid(items, favs, "album_picker", vm, true, addIds, onClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, onLongClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, bottomPadding = 8.dp)
+        }
+    }, confirmButton = { TextButton(enabled = addIds.isNotEmpty(), onClick = { vm.addToAlbum(scope, items.filter { it.id in addIds }.map { it.uri.toString() }.toSet()); adding = false }) { Text("Add ${addIds.size}") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
 }

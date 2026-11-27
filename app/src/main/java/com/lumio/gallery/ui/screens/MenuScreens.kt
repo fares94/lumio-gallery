@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -70,7 +71,7 @@ private fun MenuRow(icon: ImageVector, title: String, count: Int?, onClick: () -
 }
 
 @Composable
-fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Unit) {
+fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Unit, onPrivate: () -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val trash by vm.trash.collectAsState()
@@ -80,6 +81,7 @@ fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> U
         MenuRow(Icons.Outlined.FavoriteBorder, "Favourites", scopeItems("fav", items, favs).size) { onScope("fav") }
         MenuRow(Icons.Outlined.Schedule, "Recent", items.size) { onScope("all") }
         MenuRow(Icons.Outlined.Category, "Shot types", null) { onShots() }
+        MenuRow(Icons.Outlined.Lock, "Private album", null) { onPrivate() }
         MenuRow(Icons.Outlined.Delete, "Recycle bin", trash.size) { onTrash() }
     }
 }

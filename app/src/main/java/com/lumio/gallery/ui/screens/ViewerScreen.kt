@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -70,14 +71,16 @@ import java.time.format.FormatStyle
 import androidx.media3.common.MediaItem as ExoMediaItem
 
 @Composable
-fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onBack: () -> Unit) {
+fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (MediaItem) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val searchResults by vm.searchResults.collectAsState()
-    val list = remember(items, scope, favs, searchResults) {
+    val albums by vm.localAlbums.collectAsState()
+    val records by vm.searchRecords.collectAsState()
+    val list = remember(items, scope, favs, searchResults, albums, records) {
         if (scope == "search") { val byId = items.associateBy { it.id }; searchResults.mapNotNull { byId[it] } }
-        else scopeItems(scope, items, favs)
+        else vm.albumItems(scope, items, favs, records, albums)
     }
 
     LaunchedEffect(list.isEmpty(), items.isEmpty()) {
@@ -140,6 +143,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onBack: () 
                     IconButton(onClick = { shareItems(ctx, listOf(current)) }) {
                         Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
                     }
+                    if (!current.isVideo) IconButton(onClick = { onEdit(current) }) { Icon(Icons.Outlined.Edit, "Edit", tint = Color.White) }
                     IconButton(onClick = { showInfo = true }) {
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }

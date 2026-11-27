@@ -42,7 +42,7 @@ fun GalleryApp(vm: GalleryViewModel) {
     val route = entry?.destination?.route
     val showNav = route in TAB_ROUTES && !navHidden
 
-    fun openScope(s: String) { nav.navigate("grid/$s") }
+    fun openScope(s: String) { nav.navigate(if (vm.localAlbums.value.firstOrNull { it.id == s }?.kind == "group") "group/$s" else "grid/$s") }
     fun openViewer(scope: String, id: Long) { nav.navigate("viewer/$scope/$id") }
 
     Box(Modifier.fillMaxSize()) {
@@ -60,12 +60,13 @@ fun GalleryApp(vm: GalleryViewModel) {
             composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
             composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
             composable("search") { SearchScreen(vm, { nav.popBackStack() }) { openViewer("search", it.id) } }
+            composable("group/{scope}") { e -> com.lumio.gallery.ui.screens.GroupScreen(vm, e.arguments?.getString("scope").orEmpty(), { nav.popBackStack() }) { openScope(it) } }
             composable("menu") {
                 MenuScreen(
                     vm,
                     onScope = { openScope(it) },
                     onShots = { nav.navigate("shots") },
-                    onTrash = { nav.navigate("trash") }
+                    onTrash = { nav.navigate("trash") }, onPrivate = { nav.navigate("private") }
                 )
             }
             composable(
@@ -84,10 +85,16 @@ fun GalleryApp(vm: GalleryViewModel) {
             ) { e ->
                 val s = e.arguments?.getString("scope") ?: "all"
                 val id = e.arguments?.getLong("id") ?: 0L
-                ViewerScreen(vm, s, id) { nav.popBackStack() }
+                ViewerScreen(vm, s, id, { nav.navigate("edit/${it.id}") }) { nav.popBackStack() }
+            }
+            composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                val id = e.arguments?.getLong("id") ?: 0L
+                val item = vm.items.value.firstOrNull { it.id == id }
+                if (item != null) com.lumio.gallery.ui.screens.PhotoEditorScreen(item, { nav.popBackStack() }, { vm.refresh() })
             }
             composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
             composable("trash") { TrashScreen(vm) { nav.popBackStack() } }
+            composable("private") { com.lumio.gallery.ui.screens.PrivateAlbumScreen({ nav.popBackStack() }, { vm.refresh() }) }
         }
 
         AnimatedVisibility(

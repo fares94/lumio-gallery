@@ -22,7 +22,8 @@ class MediaRepository(private val ctx: Context) {
         MediaColumns.DURATION,
         MediaColumns.SIZE,
         MediaColumns.WIDTH,
-        MediaColumns.HEIGHT
+        MediaColumns.HEIGHT,
+        MediaColumns.DATE_MODIFIED
     )
 
     fun load(trashed: Boolean): List<MediaItem> {
@@ -63,6 +64,7 @@ class MediaRepository(private val ctx: Context) {
             val iSize = c.getColumnIndexOrThrow(MediaColumns.SIZE)
             val iW = c.getColumnIndexOrThrow(MediaColumns.WIDTH)
             val iH = c.getColumnIndexOrThrow(MediaColumns.HEIGHT)
+            val iModified = c.getColumnIndexOrThrow(MediaColumns.DATE_MODIFIED)
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 val video = c.getInt(iType) == FileColumns.MEDIA_TYPE_VIDEO
@@ -82,7 +84,8 @@ class MediaRepository(private val ctx: Context) {
                     durationMs = c.getLong(iDur),
                     size = c.getLong(iSize),
                     width = c.getInt(iW),
-                    height = c.getInt(iH)
+                    height = c.getInt(iH),
+                    modifiedSeconds = c.getLong(iModified)
                 )
             }
         }

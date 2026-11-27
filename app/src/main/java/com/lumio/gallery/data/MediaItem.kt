@@ -14,5 +14,6 @@ data class MediaItem(
     val durationMs: Long,
     val size: Long,
     val width: Int,
-    val height: Int
+    val height: Int,
+    val modifiedSeconds: Long = 0
 )

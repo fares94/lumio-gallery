@@ -20,6 +20,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,37 +115,57 @@ fun AlbumCard(name: String, count: Int, cover: MediaItem?, aspect: Float, onClic
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     var cols by remember { mutableIntStateOf(vm.columns("albums", 3)) }
-    var searching by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-
-    val (essentialsAll, othersAll) = remember(items, favs) { buildAlbums(items, favs) }
-    val essentials = essentialsAll.filter { it.name.contains(query, ignoreCase = true) }
-    val others = othersAll.filter { it.name.contains(query, ignoreCase = true) }
+    val local by vm.localAlbums.collectAsState()
+    val hidden by vm.hiddenAlbums.collectAsState()
+    val chosenEssentials by vm.essentialAlbums.collectAsState()
+    val records by vm.searchRecords.collectAsState()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var create by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var rule by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var selecting by remember { mutableStateOf(false) }
+    val (defaults, ordinary) = remember(items, favs) { buildAlbums(items, favs) }
+    val virtual = remember(local, items, records, favs) { local.map { album ->
+        val list = vm.albumItems(album.id, items, favs, records, local)
+        AlbumEntry(album.id, album.name, if (album.kind == "group") album.members.size else list.size, list.firstOrNull())
+    } }
+    val all = defaults + ordinary + virtual
+    val essentialIds = chosenEssentials ?: defaults.map { it.scope }.toSet()
+    val essentials = all.filter { it.scope in essentialIds && it.scope !in hidden }
+    val others = all.filter { it.scope !in essentialIds && it.scope !in hidden }
+    fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id }
+    fun clickAlbum(id: String) { if (selecting) toggle(id) else onOpen(id) }
+    BackHandler(selecting) { selecting = false; selected = emptySet() }
     val aspect = if (cols == 1) 1.8f else 0.8f
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader(title = "Albums", subtitle = "${essentialsAll.size + othersAll.size} albums") {
-            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") }
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.FilterList, contentDescription = "Filter albums")
+        ScreenHeader(title = if (selecting) "${selected.size} selected" else "Albums", subtitle = "${essentials.size + others.size} albums") {
+            if (selecting) {
+                TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("Cancel") }
+                TextButton(enabled = selected.isNotEmpty(), onClick = { name = ""; dialog = "group"; selecting = false }) { Text("Group") }
+            } else {
+                IconButton(onClick = { create = true }) { Icon(Icons.Outlined.Add, "Create album") }
+                IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Album options") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; selecting = true; selected = emptySet(); expanded = true })
+                        DropdownMenuItem(text = { Text("Select essential albums") }, onClick = { menu = false; selected = essentialIds; dialog = "essential" })
+                        DropdownMenuItem(text = { Text("Hide albums") }, onClick = { menu = false; selected = hidden; dialog = "hide" })
+                        DropdownMenuItem(text = { Text("Delete duplicates") }, onClick = { menu = false; onOpen("duplicates") })
+                    }
+                }
             }
         }
-        if (searching) {
-            TextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("Search albums") },
-                shape = RoundedCornerShape(28.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
-                ),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-        }
-        if (items.isEmpty()) {
+        if (all.isEmpty()) {
             EmptyState("No photos found")
         } else {
             LazyVerticalGrid(
@@ -149,19 +183,44 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) ->
                         Text("Essential albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 6.dp))
                     }
                     items(essentials, key = { "e_" + it.scope }) { a ->
-                        AlbumCard(a.name, a.count, a.cover, aspect) { onOpen(a.scope) }
+                        AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.cover, aspect) { clickAlbum(a.scope) }
                     }
                 }
                 if (others.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("Other albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+                        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Other albums (${others.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, "Show or hide other albums")
+                        }
                     }
-                    items(others, key = { "o_" + it.scope }) { a ->
-                        AlbumCard(a.name, a.count, a.cover, aspect) { onOpen(a.scope) }
+                    if (expanded || selecting) items(others, key = { "o_" + it.scope }) { a ->
+                        AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.cover, aspect) { clickAlbum(a.scope) }
                     }
                 }
             }
         }
+    }
+    if (create) ModalBottomSheet(onDismissRequest = { create = false }) {
+        Text("Choose what to create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
+        listOf(Triple("album", "Album", "Add pictures and videos manually"), Triple("auto", "Auto album", "Collect pictures matching an on-device search"), Triple("group", "Group", "Organize related albums together")).forEach { (kind, label, description) ->
+            ListItem(headlineContent = { Text(label) }, supportingContent = { Text(description) }, leadingContent = { Icon(when (kind) { "auto" -> Icons.Outlined.AutoAwesome; "group" -> Icons.Outlined.Folder; else -> Icons.Outlined.PhotoAlbum }, null) }, modifier = Modifier.clickable { create = false; name = ""; rule = ""; selected = emptySet(); dialog = kind })
+        }
+    }
+    if (dialog.isNotEmpty()) {
+        val mode = dialog
+        val title = when (mode) { "essential" -> "Select essential albums"; "hide" -> "Hide albums"; "auto" -> "Create auto album"; "group" -> "Create group"; else -> "Create album" }
+        AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(title) }, text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                if (mode !in listOf("essential", "hide")) OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                if (mode == "auto") OutlinedTextField(rule, { rule = it }, label = { Text("Search rule, e.g. person or beach") }, singleLine = true)
+                if (mode in listOf("essential", "hide", "group")) all.filter { mode != "group" || local.firstOrNull { a -> a.id == it.scope }?.kind != "group" }.forEach { a ->
+                    Row(Modifier.fillMaxWidth().clickable { toggle(a.scope) }, verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = a.scope in selected, onCheckedChange = { toggle(a.scope) }); Text(a.name) }
+                }
+            }
+        }, confirmButton = { TextButton(enabled = mode in listOf("essential", "hide") || (name.isNotBlank() && (mode != "auto" || rule.isNotBlank()) && (mode != "group" || selected.isNotEmpty())), onClick = {
+            when (mode) { "essential" -> vm.setEssentialAlbums(selected); "hide" -> vm.setHiddenAlbums(selected); else -> { vm.createAlbum(name, mode, rule, if (mode == "group") selected else emptySet()); expanded = true } }
+            dialog = ""; selected = emptySet()
+        }) { Text("Done") } }, dismissButton = { TextButton(onClick = { dialog = ""; selected = emptySet() }) { Text("Cancel") } })
     }
 }
 
@@ -191,6 +250,24 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (Strin
                 items(entries, key = { it.scope }) { a ->
                     AlbumCard(a.name, a.count, a.cover, 1.1f) { onOpen(a.scope) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun GroupScreen(vm: GalleryViewModel, id: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val items by vm.items.collectAsState()
+    val favs by vm.favs.collectAsState()
+    val records by vm.searchRecords.collectAsState()
+    val albums by vm.localAlbums.collectAsState()
+    val group = albums.firstOrNull { it.id == id }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        ScreenHeader(group?.name ?: "Group", onBack = onBack)
+        LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(group?.members?.toList().orEmpty()) { member ->
+                val list = vm.albumItems(member, items, favs, records, albums)
+                AlbumCard(albums.firstOrNull { it.id == member }?.name ?: com.lumio.gallery.ui.scopeTitle(member, items), list.size, list.firstOrNull(), .8f) { onOpen(member) }
             }
         }
     }
