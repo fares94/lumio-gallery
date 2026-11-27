@@ -1,0 +1,173 @@
+package com.lumio.gallery.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Gif
+import androidx.compose.material.icons.outlined.Panorama
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.lumio.gallery.data.MediaItem
+import com.lumio.gallery.ui.EmptyState
+import com.lumio.gallery.ui.GalleryViewModel
+import com.lumio.gallery.ui.MediaGrid
+import com.lumio.gallery.ui.ScreenHeader
+import com.lumio.gallery.ui.scopeItems
+
+@Composable
+private fun MenuRow(icon: ImageVector, title: String, count: Int?, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        leadingContent = { Icon(icon, contentDescription = null) },
+        trailingContent = { if (count != null) Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick)
+    )
+}
+
+@Composable
+fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Unit) {
+    val items by vm.items.collectAsState()
+    val favs by vm.favs.collectAsState()
+    val trash by vm.trash.collectAsState()
+    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
+        ScreenHeader(title = "Menu")
+        MenuRow(Icons.Outlined.Videocam, "Videos", scopeItems("videos", items, favs).size) { onScope("videos") }
+        MenuRow(Icons.Outlined.FavoriteBorder, "Favourites", scopeItems("fav", items, favs).size) { onScope("fav") }
+        MenuRow(Icons.Outlined.Schedule, "Recent", items.size) { onScope("all") }
+        MenuRow(Icons.Outlined.Category, "Shot types", null) { onShots() }
+        MenuRow(Icons.Outlined.Delete, "Recycle bin", trash.size) { onTrash() }
+    }
+}
+
+@Composable
+fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val items by vm.items.collectAsState()
+    val favs by vm.favs.collectAsState()
+    val rows = listOf(
+        Triple("videos", "Video", Icons.Outlined.Videocam),
+        Triple("gif", "GIF", Icons.Outlined.Gif),
+        Triple("pano", "Panorama", Icons.Outlined.Panorama),
+        Triple("screenshots", "Screenshots", Icons.Outlined.PhoneAndroid)
+    )
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        ScreenHeader(title = "Shot types", onBack = onBack)
+        rows.forEach { (scope, label, _) ->
+            val l = remember(items, favs) { scopeItems(scope, items, favs) }
+            ListItem(
+                headlineContent = { Text(label) },
+                supportingContent = { Text("${l.size}") },
+                leadingContent = {
+                    val cover = l.firstOrNull()
+                    if (cover != null) {
+                        AsyncImage(
+                            model = remember(cover.uri) { ImageRequest.Builder(ctx).data(cover.uri).size(160).build() },
+                            contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
+                        )
+                    } else {
+                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).then(Modifier))
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(enabled = l.isNotEmpty()) { onScope(scope) }
+            )
+        }
+    }
+}
+
+@Composable
+fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
+    val trash by vm.trash.collectAsState()
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        vm.refresh()
+        selected = emptySet()
+    }
+    val target: List<MediaItem> = if (selected.isEmpty()) trash else trash.filter { it.id in selected }
+    val suffix = if (selected.isEmpty()) "all" else "${selected.size}"
+    fun toggle(m: MediaItem) { selected = if (m.id in selected) selected - m.id else selected + m.id }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            ScreenHeader(title = "Recycle bin", subtitle = "${trash.size} items", onBack = onBack)
+            if (trash.isEmpty()) {
+                EmptyState("Recycle bin is empty")
+            } else {
+                MediaGrid(
+                    items = trash, favs = emptySet(), prefsKey = "trash", vm = vm,
+                    selecting = true, selected = selected,
+                    onClick = { toggle(it) }, onLongClick = { toggle(it) }
+                )
+            }
+        }
+        if (trash.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+                shape = RoundedCornerShape(32.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 8.dp
+            ) {
+                Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = {
+                        launcher.launch(IntentSenderRequest.Builder(vm.restoreIntent(target)).build())
+                    }) {
+                        Icon(Icons.Outlined.RestoreFromTrash, null)
+                        Text("  Restore $suffix")
+                    }
+                    Button(onClick = {
+                        launcher.launch(IntentSenderRequest.Builder(vm.deleteForeverIntent(target)).build())
+                    }) {
+                        Icon(Icons.Outlined.DeleteForever, null)
+                        Text("  Delete $suffix")
+                    }
+                }
+            }
+        }
+    }
+}

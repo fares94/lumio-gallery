@@ -1,0 +1,400 @@
+package com.lumio.gallery.ui
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.lumio.gallery.data.MediaItem
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/* ---------- pinch to change grid columns ---------- */
+
+@Composable
+fun Modifier.pinchColumns(columns: Int, min: Int, max: Int, onChange: (Int) -> Unit): Modifier {
+    val cols by rememberUpdatedState(columns)
+    val callback by rememberUpdatedState(onChange)
+    return this.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var acc = 1f
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } >= 2) {
+                    acc *= event.calculateZoom()
+                    if (acc > 1.25f) { // spread = bigger thumbnails = fewer columns
+                        val n = (cols - 1).coerceAtLeast(min)
+                        if (n != cols) callback(n)
+                        acc = 1f
+                    } else if (acc < 0.8f) { // pinch = more columns
+                        val n = (cols + 1).coerceAtMost(max)
+                        if (n != cols) callback(n)
+                        acc = 1f
+                    }
+                    event.changes.forEach { it.consume() }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+}
+
+/* ---------- helpers ---------- */
+
+private fun dayOf(ms: Long): LocalDate =
+    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+
+private fun dayLabel(d: LocalDate): String {
+    val today = LocalDate.now()
+    return when (d) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> d.format(
+            DateTimeFormatter.ofPattern(
+                if (d.year == today.year) "EEE, d MMM" else "EEE, d MMM yyyy",
+                Locale.getDefault()
+            )
+        )
+    }
+}
+
+fun formatDuration(ms: Long): String {
+    val s = ms / 1000
+    return "%d:%02d".format(s / 60, s % 60)
+}
+
+fun shareItems(ctx: Context, list: List<MediaItem>) {
+    if (list.isEmpty()) return
+    val uris = ArrayList(list.map { it.uri })
+    val intent = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+        type = when {
+            list.all { !it.isVideo } -> "image/*"
+            list.all { it.isVideo } -> "video/*"
+            else -> "*/*"
+        }
+        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris[0])
+        else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    ctx.startActivity(Intent.createChooser(intent, null))
+}
+
+/* ---------- headers / empty ---------- */
+
+@Composable
+fun ScreenHeader(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(
+            start = if (onBack == null) 20.dp else 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp
+        ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        trailing()
+    }
+}
+
+@Composable
+fun EmptyState(text: String = "Nothing here yet") {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            Icons.Outlined.PhotoLibrary, contentDescription = null,
+            modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/* ---------- thumbnails + grid ---------- */
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Thumb(
+    item: MediaItem,
+    selecting: Boolean,
+    selected: Boolean,
+    favorite: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val request = remember(item.uri) { ImageRequest.Builder(ctx).data(item.uri).size(320).build() }
+    val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
+    Box(
+        Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().padding(inset)
+                .clip(RoundedCornerShape(if (selected) 12.dp else 0.dp))
+        )
+        if (item.isVideo) {
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(6.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(Color(0x66000000))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(formatDuration(item.durationMs), color = Color.White, fontSize = 11.sp)
+            }
+        }
+        if (favorite) {
+            Icon(
+                Icons.Filled.Favorite, null, tint = Color.White,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).size(16.dp)
+            )
+        }
+        if (selecting) {
+            Icon(
+                if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp).size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun MediaGrid(
+    items: List<MediaItem>,
+    favs: Set<Long>,
+    prefsKey: String,
+    vm: GalleryViewModel,
+    selecting: Boolean,
+    selected: Set<Long>,
+    onClick: (MediaItem) -> Unit,
+    onLongClick: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 120.dp
+) {
+    var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
+    val groups = remember(items) { items.groupBy { dayOf(it.dateMs) } }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(cols),
+        modifier = modifier.fillMaxSize().pinchColumns(cols, 2, 7) {
+            cols = it
+            vm.setColumns(prefsKey, it)
+        },
+        contentPadding = PaddingValues(bottom = bottomPadding),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        groups.forEach { (day, list) ->
+            item(key = "h_$day", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    dayLabel(day),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+            items(list, key = { it.id }) { m ->
+                Thumb(
+                    item = m,
+                    selecting = selecting,
+                    selected = m.id in selected,
+                    favorite = m.id in favs,
+                    onClick = { onClick(m) },
+                    onLongClick = { onLongClick(m) }
+                )
+            }
+        }
+    }
+}
+
+/* ---------- selection UI ---------- */
+
+@Composable
+fun SelectionTopBar(count: Int, allSelected: Boolean, onToggleAll: () -> Unit, onCancel: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(
+                Modifier.clickable(onClick = onToggleAll).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (allSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = "Select all",
+                    tint = if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+                Text("  $count selected", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        Box(Modifier.weight(1f))
+        TextButton(onClick = onCancel) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun ActionButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    Column(
+        Modifier.clip(RoundedCornerShape(20.dp)).clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = label, tint = tint)
+        Text(label, fontSize = 11.sp, color = tint)
+    }
+}
+
+@Composable
+fun SelectionBar(
+    modifier: Modifier,
+    enabled: Boolean,
+    onShare: () -> Unit,
+    onFavorite: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        modifier = modifier.navigationBarsPadding().padding(16.dp),
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp
+    ) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ActionButton(Icons.Outlined.Share, "Share", enabled, onShare)
+            ActionButton(Icons.Outlined.FavoriteBorder, "Favourite", enabled, onFavorite)
+            ActionButton(Icons.Outlined.Delete, "Delete", enabled, onDelete)
+        }
+    }
+}
+
+/* ---------- floating bottom navigation ---------- */
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val TABS = listOf(
+    Tab("pictures", "Pictures", Icons.Outlined.Photo),
+    Tab("albums", "Albums", Icons.Outlined.PhotoAlbum),
+    Tab("collections", "Collections", Icons.Outlined.CollectionsBookmark),
+    Tab("menu", "Menu", Icons.Outlined.Menu)
+)
+
+@Composable
+fun BottomNav(current: String?, onSelect: (String) -> Unit) {
+    Surface(
+        modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(34.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = 10.dp,
+        tonalElevation = 6.dp
+    ) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            TABS.forEach { t ->
+                val sel = current == t.route
+                val bg by animateColorAsState(
+                    if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    label = "tabBg"
+                )
+                Column(
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(28.dp)).background(bg)
+                        .clickable { onSelect(t.route) }.padding(vertical = 9.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(t.icon, contentDescription = t.label)
+                    Text(
+                        t.label, fontSize = 11.sp, maxLines = 1,
+                        fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.Bold else null
+                    )
+                }
+            }
+        }
+    }
+}
