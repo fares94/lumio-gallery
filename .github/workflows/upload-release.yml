@@ -1,0 +1,32 @@
+name: Upload verified Lumio 0.6.0 APK
+
+on:
+  push:
+    branches: [work/lumio-release-delivery]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm the signed build and upgrade test succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46125424918" --jq '.head_sha + " " + .conclusion')" = "4618289ce84aadfd7dede2426f1642fcf0f0b893 success"
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumioGallery-release-apk
+          path: delivery
+          github-token: ${{ github.token }}
+          run-id: 46125424918
+      - name: Upload the verified APK to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv delivery/app-release.apk delivery/LumioGallery-0.6.0.apk
+          echo "c0124c3207d81e88c3b327c78e45dfea17e379b6c44e5641afaafb8f53457ca0  delivery/LumioGallery-0.6.0.apk" | sha256sum --check
+          gh release upload v0.6.0 delivery/LumioGallery-0.6.0.apk --repo "$GITHUB_REPOSITORY"
