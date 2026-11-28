@@ -33,10 +33,29 @@ object IndexUpdates {
     fun changed() = revision.update { it + 1 }
 }
 
-private class IndexDb(context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 3) {
+private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 3) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (db.isReadOnly) return
+        synchronized(IndexDb::class.java) {
+            val prefs = context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("compacted", false)) return
+            try {
+                // Rebuild the encrypted database to remove remnants from former plaintext pages.
+                db.execSQL("VACUUM")
+                val checkpointed = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use {
+                    it.moveToFirst() && it.getInt(0) == 0
+                }
+                if (checkpointed) prefs.edit().putBoolean("compacted", true).apply()
+            } catch (_: android.database.sqlite.SQLiteException) {
+                // Leave the database intact and retry when it is next opened.
+            }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
