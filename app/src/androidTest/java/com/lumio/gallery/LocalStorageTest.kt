@@ -28,7 +28,10 @@ class LocalStorageTest {
     private fun isolated(name: String): Context = object : ContextWrapper(target) {
         override fun getApplicationContext(): Context = this
         override fun getNoBackupFilesDir(): File = File(baseContext.noBackupFilesDir, name).apply { mkdirs() }
-        override fun getDatabasePath(name: String): File = File(noBackupFilesDir, name)
+        override fun getDatabasePath(name: String): File {
+            val path = File(name)
+            return if (path.isAbsolute) path else File(noBackupFilesDir, name)
+        }
         override fun getSharedPreferences(name: String, mode: Int) =
             baseContext.getSharedPreferences("${noBackupFilesDir.name}_$name", mode)
         override fun deleteSharedPreferences(name: String) =
