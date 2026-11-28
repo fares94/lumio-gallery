@@ -3,13 +3,13 @@ set -euo pipefail
 
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
-adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.2'
+adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.3'
 
 if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb logcat -c
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
-  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.3'
+  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.4'
   sleep 5
   adb shell pidof com.lumio.gallery
   adb logcat -d -s AndroidRuntime > "$RUNNER_TEMP/lumio-android-runtime.log"

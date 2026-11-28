@@ -58,7 +58,7 @@ fun TabHeader(
             .height(HeaderSpec.Height)
             .padding(
                 start = if (onBack == null) HeaderSpec.StartPadding else 4.dp,
-                end = if (onSearch == null) HeaderSpec.EndPadding else 28.dp
+                end = HeaderSpec.EndPadding
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -87,6 +87,8 @@ fun TabHeader(
         trailing()
         if (onAdd != null) HeaderAction(Icons.Outlined.Add, "Add", onAdd)
 
+        if (onSearch != null) HeaderAction(Icons.Outlined.Search, "Search", onSearch)
+
         if (menu != null || onSearch != null) {
             Box(Modifier.size(HeaderSpec.ActionSize)) {
                 if (menu != null) {
@@ -98,7 +100,6 @@ fun TabHeader(
                 }
             }
         }
-        if (onSearch != null) HeaderAction(Icons.Outlined.Search, "Search", onSearch)
     }
 }
 

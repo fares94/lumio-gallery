@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +34,9 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
@@ -51,16 +57,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.lumio.gallery.R
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lumio.gallery.data.MediaItem
+import com.lumio.gallery.data.Prefs
+import com.lumio.gallery.ui.theme.Appearance
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.MediaGrid
@@ -68,39 +85,105 @@ import com.lumio.gallery.ui.ScreenHeader
 import com.lumio.gallery.ui.scopeItems
 
 @Composable
-private fun MenuRow(icon: ImageVector, title: String, count: Int?, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(title) },
-        leadingContent = { Icon(icon, contentDescription = null) },
-        trailingContent = { if (count != null) Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick)
+fun MenuPopup(expanded: Boolean, onDismiss: () -> Unit, onDestination: (String) -> Unit) {
+    val entries = listOf(
+        Triple(Icons.Outlined.Videocam, stringResource(R.string.menu_videos), "videos"),
+        Triple(Icons.Outlined.FavoriteBorder, stringResource(R.string.menu_favourites), "fav"),
+        Triple(Icons.Outlined.Schedule, stringResource(R.string.menu_recent), "recent"),
+        Triple(Icons.Outlined.Category, stringResource(R.string.menu_shot_types), "shots"),
+        Triple(Icons.Outlined.Lock, stringResource(R.string.menu_private_album), "private"),
+        Triple(Icons.Outlined.Delete, stringResource(R.string.menu_recycle_bin), "trash"),
+        Triple(Icons.Outlined.Settings, stringResource(R.string.menu_settings), "settings"),
+        Triple(Icons.Outlined.PhotoLibrary, stringResource(R.string.menu_studio), "studio")
     )
+    val width = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(1, 360).dp
+    if (!expanded) return
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val position = remember(gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize
+            ): IntOffset = IntOffset(
+                (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
+                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0)
+            )
+        }
+    }
+    Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        Surface(
+            modifier = Modifier.width(width),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 8.dp
+        ) {
+            Column(Modifier.padding(vertical = 6.dp)) {
+                entries.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                        row.forEach { (icon, label, destination) ->
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable {
+                                    onDismiss()
+                                    onDestination(destination)
+                                }.padding(horizontal = 2.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(48.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) { Icon(icon, null) }
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                Text(label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-fun MenuScreen(onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Unit, onPrivate: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { Prefs(context) }
+    var autoPlay by remember { mutableStateOf(prefs.autoPlayVideos) }
+    var startMuted by remember { mutableStateOf(prefs.startVideosMuted) }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        ScreenHeader(title = "Menu")
-        var settings by remember { mutableStateOf(false) }
-        Spacer(Modifier.weight(1f))
-        val rows = listOf(
-            Triple(Icons.Outlined.FavoriteBorder, stringResource(R.string.menu_favourites), { onScope("fav") }),
-            Triple(Icons.Outlined.Lock, stringResource(R.string.menu_private_album), onPrivate),
-            Triple(Icons.Outlined.Schedule, stringResource(R.string.menu_recent), { onScope("recent") }),
-            Triple(Icons.Outlined.Delete, stringResource(R.string.menu_recycle_bin), onTrash),
-            Triple(Icons.Outlined.Settings, stringResource(R.string.menu_settings), { settings = true }),
-            Triple(Icons.Outlined.Category, stringResource(R.string.menu_shot_types), onShots),
-            Triple(Icons.Outlined.Videocam, stringResource(R.string.menu_videos), { onScope("videos") })
-        ).sortedWith(compareBy(java.text.Collator.getInstance(LocalConfiguration.current.locales[0])) { it.second })
-        rows.chunked(4).forEach { row -> Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceEvenly){row.forEach{(icon,label,action)->Column(Modifier.weight(1f).clickable(onClick=action).padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally){Surface(shape=CircleShape,color=MaterialTheme.colorScheme.surfaceContainerHigh,modifier=Modifier.size(52.dp)){Box(contentAlignment=Alignment.Center){Icon(icon,label)}};Text(label,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=6.dp))}}} }
-        Spacer(Modifier.height(92.dp))
-        val context = LocalContext.current
-        if(settings)AlertDialog(onDismissRequest={settings=false},title={Text("Appearance")},text={Column{
-        listOf("dark" to "Dark", "system" to "Follow system", "light" to "Light").sortedWith(compareBy(java.text.Collator.getInstance(LocalConfiguration.current.locales[0])) { it.second }).forEach { (key,label) ->
-            ListItem(headlineContent = { Text(label) }, leadingContent = { androidx.compose.material3.RadioButton(selected = com.lumio.gallery.ui.theme.Appearance.mode == key, onClick = { com.lumio.gallery.ui.theme.Appearance.set(context,key) }) }, modifier = Modifier.clickable { com.lumio.gallery.ui.theme.Appearance.set(context,key) })
+        ScreenHeader(title = stringResource(R.string.menu_settings), onBack = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Text("Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+            Column(Modifier.selectableGroup()) {
+                listOf("light" to "Light mode", "dark" to "Dark mode", "system" to "Follow system").forEach { (key, label) ->
+                    val selected = Appearance.mode == key
+                    ListItem(
+                        headlineContent = { Text(label) },
+                        leadingContent = { RadioButton(selected, onClick = null) },
+                        modifier = Modifier.selectable(selected, role = Role.RadioButton) { Appearance.set(context, key) }
+                    )
+                }
+            }
+            Text("Video playback", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+            ListItem(
+                headlineContent = { Text("Auto-play videos") },
+                trailingContent = { Switch(autoPlay, onCheckedChange = null) },
+                modifier = Modifier.toggleable(autoPlay, role = Role.Switch) {
+                    autoPlay = it
+                    prefs.autoPlayVideos = it
+                }
+            )
+            ListItem(
+                headlineContent = { Text("Start videos muted") },
+                trailingContent = { Switch(startMuted, onCheckedChange = null) },
+                modifier = Modifier.toggleable(startMuted, role = Role.Switch) {
+                    startMuted = it
+                    prefs.startVideosMuted = it
+                }
+            )
         }
-        }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}})
     }
 }
 

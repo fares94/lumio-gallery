@@ -30,7 +30,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lumio.gallery.ui.screens.AlbumsScreen
 import com.lumio.gallery.ui.screens.CollectionsScreen
-import com.lumio.gallery.ui.screens.MenuScreen
+import com.lumio.gallery.ui.screens.MenuPopup
+import com.lumio.gallery.ui.screens.SettingsScreen
+import com.lumio.gallery.ui.screens.CollageScreen
 import com.lumio.gallery.ui.screens.ScopeScreen
 import com.lumio.gallery.ui.screens.ShotTypesScreen
 import com.lumio.gallery.ui.screens.TrashScreen
@@ -38,7 +40,7 @@ import com.lumio.gallery.ui.screens.ViewerScreen
 import com.lumio.gallery.ui.screens.SearchScreen
 import com.lumio.gallery.ui.screens.PeopleScreen
 
-private val TAB_ROUTES = setOf("pictures", "albums", "collections", "menu")
+private val TAB_ROUTES = setOf("pictures", "albums", "collections")
 
 @Composable
 fun GalleryApp(vm: GalleryViewModel) {
@@ -71,13 +73,8 @@ fun GalleryApp(vm: GalleryViewModel) {
             composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }, { nav.navigate("people") }) { openScope(it) } }
             composable("search") { SearchScreen(vm, { nav.popBackStack() }) { openViewer("search", it.id) } }
             composable("group/{scope}") { e -> com.lumio.gallery.ui.screens.GroupScreen(vm, e.arguments?.getString("scope").orEmpty(), { nav.popBackStack() }) { openScope(it) } }
-            composable("menu") {
-                MenuScreen(
-                    onScope = { openScope(it) },
-                    onShots = { nav.navigate("shots") },
-                    onTrash = { nav.navigate("trash") }, onPrivate = { nav.navigate("private") }
-                )
-            }
+            composable("settings") { SettingsScreen { nav.popBackStack() } }
+            composable("studio") { CollageScreen(emptyList(), { nav.popBackStack() }, { vm.refresh() }) }
             composable(
                 "grid/{scope}",
                 arguments = listOf(navArgument("scope") { type = NavType.StringType })
@@ -119,11 +116,20 @@ fun GalleryApp(vm: GalleryViewModel) {
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut()
         ) {
-            BottomNav(route) { r ->
-                nav.navigate(r) {
-                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
+            Box {
+                var menuOpen by remember { mutableStateOf(false) }
+                BottomNav(route, onSelect = { destination ->
+                    nav.navigate(destination) {
+                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }, onMenu = { menuOpen = true })
+                MenuPopup(menuOpen, { menuOpen = false }) { destination ->
+                    when (destination) {
+                        "videos", "fav", "recent" -> openScope(destination)
+                        else -> nav.navigate(destination)
+                    }
                 }
             }
         }

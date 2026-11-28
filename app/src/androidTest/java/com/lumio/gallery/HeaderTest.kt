@@ -40,6 +40,9 @@ class HeaderTest {
             }
         }
         val searches = compose.onAllNodesWithContentDescription("Search")
+        val menus = compose.onAllNodesWithContentDescription("More")
+        val add = compose.onAllNodesWithContentDescription("Add")[0].getUnclippedBoundsInRoot()
+        assertEquals(2, menus.fetchSemanticsNodes().size)
         listOf("pictures", "albums", "collections").forEachIndexed { index, tag ->
             val header = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
             val search = searches[index].getUnclippedBoundsInRoot()
@@ -47,7 +50,13 @@ class HeaderTest {
             checkDp(80f, (header.bottom - header.top).value)
             checkDp(48f, (search.right - search.left).value)
             checkDp(48f, (search.bottom - search.top).value)
-            checkDp(52f, header.right.value - (search.left.value + search.right.value) / 2)
+            checkDp(76f, header.right.value - (search.left.value + search.right.value) / 2)
+            if (index < 2) {
+                val menu = menus[index].getUnclippedBoundsInRoot()
+                checkDp(search.right.value, menu.left.value)
+                checkDp(4f, header.right.value - menu.right.value)
+            }
+            if (tag == "albums") checkDp(search.left.value, add.right.value)
         }
     }
 }

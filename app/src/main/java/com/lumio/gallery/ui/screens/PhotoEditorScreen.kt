@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.lumio.gallery.data.*
 import com.lumio.gallery.ui.ScreenHeader
 import com.lumio.gallery.ui.GalleryViewModel
-import com.lumio.gallery.ui.MediaGrid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -188,10 +187,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         }
     }
     if (slideshow) AlbumSlideshow(photos, startId = item.id) { slideshow = false }
-    if (collage) CollagePicker(vm, photos, item.id, { collage = false }, {
-        collage = false
-        onSaved()
-    })
+    if (collage) CollageDialog(listOf(item.uri), { collage = false }, onSaved)
 
     if (confirmExit) AlertDialog(
         onDismissRequest = { confirmExit = false },
@@ -216,53 +212,4 @@ private fun CropOverlay(edit:PhotoEdit,onChange:(PhotoEdit)->Unit) {
         for(i in 1..2){val x=l+(r-l)*i/3;val y=t+(b-t)*i/3;drawLine(Color.White.copy(alpha=.5f),Offset(x,t),Offset(x,b));drawLine(Color.White.copy(alpha=.5f),Offset(l,y),Offset(r,y))}
         for(x in listOf(l,r))for(y in listOf(t,b))drawCircle(Color.White,5.dp.toPx(),Offset(x,y))
     }
-}
-
-@Composable
-private fun CollagePicker(vm: GalleryViewModel, photos: List<MediaItem>, initial: Long, onClose: () -> Unit, onSaved: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var ids by remember { mutableStateOf(setOf(initial)) }
-    var columns by remember { mutableStateOf(2) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    val selected = photos.filter { it.id in ids }
-    val toggle: (MediaItem) -> Unit = { photo ->
-        if (!saving) {
-            if (photo.id in ids) ids = ids - photo.id
-            else if (ids.size < 24) ids = ids + photo.id
-        }
-    }
-    AlertDialog(
-        onDismissRequest = { if (!saving) onClose() }, title = { Text("Create collage") },
-        text = {
-            Column {
-                Text("${selected.size} selected · Columns $columns")
-                Slider(columns.toFloat(), { columns = it.toInt() }, enabled = !saving, valueRange = 1f..4f, steps = 2)
-                Box(Modifier.fillMaxWidth().height(260.dp)) {
-                    MediaGrid(photos, emptySet(), "collage_picker", vm, true, ids, toggle, toggle, bottomPadding = 0.dp)
-                }
-                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = selected.size >= 2 && !saving, onClick = {
-                saving = true
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) { CreateTools.create(context, selected, "Collage", columns) }
-                        onSaved()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        error = e.message ?: "Could not create collage"
-                    } finally {
-                        saving = false
-                    }
-                }
-            }) { Text("Save collage") }
-        },
-        dismissButton = { TextButton(enabled = !saving, onClick = onClose) { Text("Cancel") } }
-    )
 }

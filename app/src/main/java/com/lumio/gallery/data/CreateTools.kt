@@ -11,12 +11,11 @@ import android.media.MediaMuxer
 import android.net.Uri
 import java.io.File
 import java.io.OutputStream
-import kotlin.math.ceil
 import android.media.MediaMetadataRetriever
 import android.os.CancellationSignal
 
 object CreateTools {
-    fun create(context: Context, items: List<MediaItem>, kind: String, columns: Int = 2, delayMs: Int = 500): Uri {
+    fun create(context: Context, items: List<MediaItem>, kind: String, delayMs: Int = 500): Uri {
         val photos = items.filterNot { it.isVideo }
         require(photos.isNotEmpty()) { "Select at least one photo" }
         val stamp = System.currentTimeMillis()
@@ -25,18 +24,12 @@ object CreateTools {
                 val doc = PdfDocument()
                 try { photos.forEachIndexed { i,item -> val b = readBitmap(context,item.uri,1800); val page = doc.startPage(PdfDocument.PageInfo.Builder(595,842,i+1).create()); page.canvas.drawColor(Color.WHITE); fit(page.canvas,b,Rect(20,20,575,822)); doc.finishPage(page); b.recycle() }; doc.writeTo(out) } finally { doc.close() }
             }
-            "Collage" -> {
-                val c = columns.coerceIn(1,4); val rows = ceil(photos.size.toDouble()/c).toInt(); require(photos.size <= 24) { "Select up to 24 photos" }
-                val side = minOf(800, 4096 / maxOf(rows,c)); val b = Bitmap.createBitmap(c*side,rows*side,Bitmap.Config.ARGB_8888); val canvas = Canvas(b); canvas.drawColor(Color.WHITE)
-                try { photos.forEachIndexed { i,item -> val image = readBitmap(context,item.uri,side*2); val left=i%c*side; val top=i/c*side; crop(canvas,image,Rect(left+4,top+4,left+side-4,top+side-4)); image.recycle() }; savePhotoCopy(context,b,imageFormats.first(),95,"Lumio_Collage_$stamp") } finally { b.recycle() }
-            }
             "GIF" -> { require(photos.size <= 40) { "Select up to 40 photos" }; writeMedia(context,"Lumio_$stamp.gif","image/gif","Pictures/Lumio") { out -> photoGif(context, photos, out, delayMs) } }
             "Movie" -> { require(photos.size <= 30) { "Select up to 30 photos" }; val tmp=File.createTempFile("lumio_movie_",".mp4",context.cacheDir); try { movie(context,photos,tmp); writeMedia(context,"Lumio_$stamp.mp4","video/mp4","Movies/Lumio") { out -> tmp.inputStream().use { it.copyTo(out) } } } finally { tmp.delete() } }
             else -> error("Unsupported creation")
         }
     }
     private fun fit(canvas: Canvas, b: Bitmap, rect: Rect) { val scale=minOf(rect.width().toFloat()/b.width,rect.height().toFloat()/b.height); val w=(b.width*scale).toInt(); val h=(b.height*scale).toInt(); val x=rect.left+(rect.width()-w)/2; val y=rect.top+(rect.height()-h)/2; canvas.drawBitmap(b,null,Rect(x,y,x+w,y+h),Paint(Paint.FILTER_BITMAP_FLAG)) }
-    private fun crop(canvas: Canvas,b: Bitmap,rect: Rect) { val scale=maxOf(rect.width().toFloat()/b.width,rect.height().toFloat()/b.height); val sw=(rect.width()/scale).toInt().coerceAtLeast(1); val sh=(rect.height()/scale).toInt().coerceAtLeast(1); val x=(b.width-sw)/2; val y=(b.height-sh)/2; canvas.drawBitmap(b,Rect(x,y,x+sw,y+sh),rect,Paint(Paint.FILTER_BITMAP_FLAG)) }
     private fun frame(context: Context, item: MediaItem, side: Int): Bitmap { val src=readBitmap(context,item.uri,side*2); val b=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888); Canvas(b).apply { drawColor(Color.BLACK); fit(this,src,Rect(0,0,side,side)) }; src.recycle(); return b }
     fun photoGif(context: Context, photos: List<MediaItem>, out: OutputStream, delayMs: Int, signal: CancellationSignal? = null) {
         require(photos.size in 1..40) { "Select up to 40 photos" }

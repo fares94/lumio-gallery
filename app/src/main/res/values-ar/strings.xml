@@ -12,4 +12,5 @@
     <string name="menu_open_video">فتح في مشغّل الفيديو</string>
     <string name="menu_rename">إعادة التسمية</string>
     <string name="menu_wallpaper">تعيين كخلفية</string>
+    <string name="menu_studio">الاستوديو</string>
 </resources>

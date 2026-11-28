@@ -88,7 +88,6 @@ fun ScopeScreen(
     var creating by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var exportKind by remember { mutableStateOf("") }
-    var columns by remember { mutableStateOf(2) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var confirmPrivate by remember { mutableStateOf(false) }
@@ -214,11 +213,14 @@ fun ScopeScreen(
             exitSelection()
         }
     )
-    if (exportKind.isNotEmpty() && exportKind != "GIF") AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
-        Column { Text("${chosen.count { !it.isVideo }} selected photos. Videos are not included."); if(exportKind=="Collage") { Text("Columns: $columns"); Slider(columns.toFloat(),{columns=it.toInt()},valueRange=1f..4f,steps=2) } }
+    if (exportKind == "Collage") {
+        CollageDialog(chosen.filterNot { it.isVideo }.map { it.uri }, { exportKind = "" }, { vm.refresh() })
+    }
+    if (exportKind.isNotEmpty() && exportKind !in setOf("GIF", "Collage")) AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
+        Text("${chosen.count { !it.isVideo }} selected photos. Videos are not included.")
     }, confirmButton = { TextButton(enabled = !busy && chosen.any { !it.isVideo }, onClick = {
         val selection=chosen;val kind=exportKind;busy=true;exportKind="";message="Creating $kind…"
-        coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind,columns) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
+        coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
     }) { Text("Create") } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text("Cancel") } })
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
         ListItem(headlineContent={Text("Add to album")},modifier=Modifier.clickable{more=false;targetAlbum=true})

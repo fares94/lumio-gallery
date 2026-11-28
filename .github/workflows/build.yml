@@ -21,12 +21,12 @@ jobs:
         with:
           gradle-version: "8.7"
           cache-read-only: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: LumioGallery-release-apk
-          path: previous
-          github-token: ${{ github.token }}
-          run-id: 46136027168
+      - name: Download the published v0.6.3 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.6.3 --pattern LumioGallery-0.6.3.apk --dir previous
+          mv previous/LumioGallery-0.6.3.apk previous/app-release.apk
       - name: Build and verify the signed Android release
         env:
           LUMIO_KEYSTORE_BASE64: ${{ secrets.LUMIO_KEYSTORE_BASE64 }}
@@ -48,12 +48,12 @@ jobs:
           cert=$(certificate "$apk")
           test "$cert" = "$(certificate previous/app-release.apk)"
           test "$cert" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
-          printf 'Matching V0.6.2 certificate %s\n' "$cert"
+          printf 'Matching V0.6.3 certificate %s\n' "$cert"
           aapt="$(dirname "$signer")/aapt"
           identity=$("$aapt" dump badging "$apk" | grep -E '^package:|^native-code:')
           printf '%s\n' "$identity"
           [[ "$identity" == *"name='com.lumio.gallery'"* ]]
-          [[ "$identity" == *"versionCode='9'"* && "$identity" == *"versionName='0.6.3'"* ]]
+          [[ "$identity" == *"versionCode='10'"* && "$identity" == *"versionName='0.6.4'"* ]]
           test "$(grep '^native-code:' <<<"$identity" | xargs)" = "native-code: arm64-v8a"
           permissions=$("$aapt" dump permissions "$apk")
           if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then exit 1; fi
@@ -82,12 +82,12 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: current
-      - uses: actions/download-artifact@v4
-        with:
-          name: LumioGallery-release-apk
-          path: previous
-          github-token: ${{ github.token }}
-          run-id: 46136027168
+      - name: Download the published v0.6.3 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.6.3 --pattern LumioGallery-0.6.3.apk --dir previous
+          mv previous/LumioGallery-0.6.3.apk previous/app-release.apk
       - uses: actions/download-artifact@v4
         with:
           name: lumio-instrumentation
@@ -108,7 +108,7 @@ jobs:
 
 
   publish:
-    if: github.ref_name == 'work/lumio-0.6.3'
+    if: github.ref_name == 'work/lumio-0.6.4'
     needs: [build, android-checks]
     runs-on: ubuntu-latest
     permissions:
@@ -124,20 +124,20 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: release
-      - name: Publish the verified v0.6.3 APK
+      - name: Publish the verified v0.6.4 APK
         run: |
           set -euo pipefail
           main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
           git fetch --no-tags origin "$main"
           git merge-base --is-ancestor "$main" "$GITHUB_SHA"
-          apk=release/LumioGallery-0.6.3.apk
+          apk=release/LumioGallery-0.6.4.apk
           mv release/app-release.apk "$apk"
           digest="sha256:$(sha256sum "$apk" | cut -d' ' -f1)"
-          gh release create v0.6.3 "$apk" --draft --target "$GITHUB_SHA" --title "Lumio Gallery 0.6.3" \
-            --notes "Charging-only Camera and Screenshots indexing with persistent progress, freeform video cropping, and recycle bin and menu fixes."
+          gh release create v0.6.4 "$apk" --draft --target "$GITHUB_SHA" --title "Lumio Gallery 0.6.4" \
+            --notes "Aligned tab headers, a compact Menu popup, independent video playback settings, and a collage studio with PNG and JPEG export."
           gh api "repos/$GITHUB_REPOSITORY/releases" | jq -e --arg sha "$GITHUB_SHA" --arg digest "$digest" \
-            'any(.[]; .tag_name == "v0.6.3" and .draft and .target_commitish == $sha and any(.assets[]; .name == "LumioGallery-0.6.3.apk" and .state == "uploaded" and .digest == $digest))'
+            'any(.[]; .tag_name == "v0.6.4" and .draft and .target_commitish == $sha and any(.assets[]; .name == "LumioGallery-0.6.4.apk" and .state == "uploaded" and .digest == $digest))'
           if [[ "$main" != "$GITHUB_SHA" ]]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$GITHUB_SHA" -F force=false --jq '.object.sha'
           fi
-          gh release edit v0.6.3 --draft=false
+          gh release edit v0.6.4 --draft=false

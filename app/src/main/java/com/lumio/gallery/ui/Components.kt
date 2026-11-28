@@ -412,12 +412,11 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val TABS = listOf(
     Tab("pictures", "Pictures", Icons.Outlined.Photo),
     Tab("albums", "Albums", Icons.Outlined.PhotoAlbum),
-    Tab("collections", "Collections", Icons.Outlined.CollectionsBookmark),
-    Tab("menu", "Menu", Icons.Outlined.Menu)
+    Tab("collections", "Collections", Icons.Outlined.CollectionsBookmark)
 )
 
 @Composable
-fun BottomNav(current: String?, onSelect: (String) -> Unit) {
+fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit) {
     Surface(
         modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
         shape = RoundedCornerShape(34.dp),
@@ -426,7 +425,7 @@ fun BottomNav(current: String?, onSelect: (String) -> Unit) {
         tonalElevation = 6.dp
     ) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            TABS.forEach { t ->
+            (TABS + Tab("menu", "Menu", Icons.Outlined.Menu)).forEach { t ->
                 val sel = current == t.route
                 val bg by animateColorAsState(
                     if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -434,7 +433,7 @@ fun BottomNav(current: String?, onSelect: (String) -> Unit) {
                 )
                 Column(
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(28.dp)).background(bg)
-                        .clickable { onSelect(t.route) }.padding(vertical = 9.dp),
+                        .clickable { if (t.route == "menu") onMenu() else onSelect(t.route) }.padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(t.icon, contentDescription = t.label)

@@ -494,24 +494,38 @@ private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) ->
 private fun VideoPage(item: MediaItem, active: Boolean, controlsVisible: Boolean, keepScreenOn: Boolean) {
     val ctx = LocalContext.current
     val scope=rememberCoroutineScope()
-    val exo=remember(item.uri){ExoPlayer.Builder(ctx).build().apply{playWhenReady=false;volume=0f;repeatMode=Player.REPEAT_MODE_ONE}}
+    val prefs = remember(ctx) { com.lumio.gallery.data.Prefs(ctx) }
+    val exo = remember(item.uri) {
+        ExoPlayer.Builder(ctx).build().apply {
+            volume = if (prefs.startVideosMuted) 0f else 1f
+            repeatMode = Player.REPEAT_MODE_ONE
+        }
+    }
     var playing by remember(item.uri){mutableStateOf(false)}
-    var muted by remember(item.uri){mutableStateOf(true)}
+    var muted by remember(item.uri){mutableStateOf(prefs.startVideosMuted)}
     var loop by remember(item.uri){mutableStateOf(true)}
     var position by remember(item.uri){mutableStateOf(0L)}
     var duration by remember(item.uri){mutableStateOf(item.durationMs.coerceAtLeast(1L))}
     DisposableEffect(exo){onDispose{exo.release()}}
     LaunchedEffect(item.uri){exo.setMediaItem(ExoMediaItem.fromUri(item.uri));exo.prepare()}
-    LaunchedEffect(active){exo.pause();exo.volume=0f;muted=true;playing=false;exo.seekTo(0)}
+    LaunchedEffect(exo, active) {
+        exo.pause()
+        exo.seekTo(0)
+        position = 0L
+        playing = false
+        if (active) {
+            muted = prefs.startVideosMuted
+            exo.volume = if (muted) 0f else 1f
+            if (prefs.autoPlayVideos) exo.play()
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         exo.pause()
-        exo.volume = 0f
-        muted = true
     }
     DisposableEffect(active,exo){val callback:()->Unit={exo.volume=1f;muted=false};if(active)VideoPlaybackKeys.unmute=callback;onDispose{if(VideoPlaybackKeys.unmute===callback)VideoPlaybackKeys.unmute=null}}
     LaunchedEffect(exo,active){while(active){playing=exo.isPlaying;position=exo.currentPosition;duration=exo.duration.takeIf{it>0}?:item.durationMs.coerceAtLeast(1);delay(200)}}
     Column(Modifier.fillMaxSize().padding(bottom = if (controlsVisible) 96.dp else 0.dp)){
-        AndroidView(factory={c->PlayerView(c).apply{player=exo;useController=false;isClickable=false}},update={it.keepScreenOn=active && keepScreenOn},modifier=Modifier.weight(1f).fillMaxWidth())
+        AndroidView(factory={c->PlayerView(c).apply{player=exo;useController=false;isClickable=false}},update={it.player=exo;it.keepScreenOn=active && keepScreenOn},modifier=Modifier.weight(1f).fillMaxWidth())
         if (controlsVisible) {
         Slider(value=position.toFloat().coerceIn(0f,duration.toFloat()),onValueChange={exo.seekTo(it.toLong());position=it.toLong()},valueRange=0f..duration.toFloat(),modifier=Modifier.padding(horizontal=16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
