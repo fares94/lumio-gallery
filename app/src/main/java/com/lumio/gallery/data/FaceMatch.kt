@@ -63,3 +63,19 @@ internal fun groupMatchScore(
     }
     return supported
 }
+
+
+internal fun secondStrongestMatch(vector: FloatArray, samples: List<FloatArray>): Float {
+    var best = -1f
+    var second = -1f
+    for (sample in samples) {
+        val score = faceSimilarity(vector, sample)
+        if (score > best) {
+            second = best
+            best = score
+        } else if (score > second) {
+            second = score
+        }
+    }
+    return second
+}

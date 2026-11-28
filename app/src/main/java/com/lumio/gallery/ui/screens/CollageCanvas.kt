@@ -263,3 +263,15 @@ internal suspend fun exportCollage(context: Context, draft: CollageDraft, format
         output.recycle()
     }
 }
+
+
+internal fun canCreateCollage(items: List<com.lumio.gallery.data.MediaItem>): Boolean =
+    items.size >= 2 && items.all { item ->
+        !item.isVideo && (item.mime.lowercase() in collageImageTypes ||
+            (item.mime.equals("image/avif", ignoreCase = true) && android.os.Build.VERSION.SDK_INT >= 31))
+    }
+
+private val collageImageTypes = setOf(
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/x-ms-bmp",
+    "image/heic", "image/heif", "image/x-icon", "image/vnd.microsoft.icon"
+)

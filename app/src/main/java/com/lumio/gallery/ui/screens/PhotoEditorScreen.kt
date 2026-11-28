@@ -1,6 +1,5 @@
 package com.lumio.gallery.ui.screens
 
-import android.net.Uri
 import android.app.Activity
 import android.graphics.Bitmap
 import android.provider.MediaStore
@@ -9,6 +8,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,7 +48,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit, onCollage: (List<Uri>) -> Unit) {
+fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit, onSlideshow: (List<MediaItem>, Long?) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var edit by remember { mutableStateOf(PhotoEdit()) }
@@ -54,7 +60,6 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var slideshow by remember { mutableStateOf(false) }
     val gallery by vm.items.collectAsState()
     val photos = remember(gallery) { gallery.filterNot { it.isVideo } }
     var confirmExit by remember { mutableStateOf(false) }
@@ -65,13 +70,17 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var format by remember { mutableStateOf(imageFormats.first()) }
     var quality by remember { mutableFloatStateOf(95f) }
     var name by remember { mutableStateOf(item.name.substringBeforeLast('.') + "_edited") }
+    var textColour by remember { mutableStateOf<String?>(null) }
     var inkColor by remember { mutableStateOf(Color.Red) }
     var inkWidth by remember { mutableFloatStateOf(.018f) }
     var opacity by remember { mutableFloatStateOf(1f) }
     var erasing by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf<List<Pair<Float,Float>>>(emptyList()) }
     LaunchedEffect(item.uri) { try { source = withContext(Dispatchers.IO) { readBitmap(ctx,item.uri,900) } } catch (_: Exception) { message = "Unable to open image" } }
-    val preview by produceState<Bitmap?>(null, source, edit) { val b = source; value = if (b == null) null else withContext(Dispatchers.Default) { renderPhoto(b,edit) } }
+    val imageEdit = edit.copy(text = "", textPlacement = PhotoTextPlacement())
+    val preview by produceState<Bitmap?>(null, source, imageEdit) {
+        value = source?.let { bitmap -> withContext(Dispatchers.Default) { renderPhoto(bitmap, imageEdit) } }
+    }
     fun save(copy: Boolean, chosen: ImageFormat, chosenQuality: Int, chosenName: String) {
         if (busy) return
         busy = true; message = "Saving…"
@@ -79,23 +88,27 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val original = readBitmap(ctx,item.uri)
-                    val rendered = renderPhoto(original,state)
+                    val original = readBitmap(ctx, item.uri, maxSide = Int.MAX_VALUE)
                     try {
-                        if (copy) savePhotoCopy(ctx,rendered,chosen,chosenQuality,chosenName)
-                        else {
-                            val tmp = File.createTempFile("lumio_edit_", ".tmp", ctx.cacheDir)
-                            val backup = File.createTempFile("lumio_original_", ".tmp", ctx.cacheDir)
-                            try {
-                                ctx.contentResolver.openInputStream(item.uri)?.use { input -> backup.outputStream().use { input.copyTo(it) } } ?: error("Cannot read original")
-                                tmp.outputStream().use { if (!rendered.compress(chosen.compress,chosenQuality,it)) error("Encode failed") }
-                                try { ctx.contentResolver.openOutputStream(item.uri,"rwt")?.use { out -> tmp.inputStream().use { it.copyTo(out) } } ?: error("Cannot write original") }
-                                catch (e: Exception) { ctx.contentResolver.openOutputStream(item.uri,"rwt")?.use { out -> backup.inputStream().use { it.copyTo(out) } }; throw e }
-                            } finally { tmp.delete(); backup.delete() }
-                        }
-                    } finally { rendered.recycle(); original.recycle() }
+                        val rendered = renderPhoto(original, state)
+                        try {
+                            if (copy) savePhotoCopy(ctx,rendered,chosen,chosenQuality,chosenName)
+                            else {
+                                val tmp = File.createTempFile("lumio_edit_", ".tmp", ctx.cacheDir)
+                                val backup = File.createTempFile("lumio_original_", ".tmp", ctx.cacheDir)
+                                try {
+                                    ctx.contentResolver.openInputStream(item.uri)?.use { input -> backup.outputStream().use { input.copyTo(it) } } ?: error("Cannot read original")
+                                    tmp.outputStream().use { if (!rendered.compress(chosen.compress,chosenQuality,it)) error("Encode failed") }
+                                    try { ctx.contentResolver.openOutputStream(item.uri,"rwt")?.use { out -> tmp.inputStream().use { it.copyTo(out) } } ?: error("Cannot write original") }
+                                    catch (e: Exception) { ctx.contentResolver.openOutputStream(item.uri,"rwt")?.use { out -> backup.inputStream().use { it.copyTo(out) } }; throw e }
+                                } finally { tmp.delete(); backup.delete() }
+                            }
+                        } finally { rendered.recycle() }
+                    } finally { original.recycle() }
                 }
                 message = if (copy) "Copy saved in Pictures/Lumio" else "Saved"; savedState=state; onSaved()
+            } catch (_: OutOfMemoryError) {
+                message = "Not enough memory to save this image at full resolution."
             } catch (e: Exception) { message = "Save failed: ${e.message.orEmpty()}" } finally { busy = false }
         }
     }
@@ -112,7 +125,6 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             }) { Text("Save") }
             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert,"More") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Create collage") }, onClick = { menu = false; onCollage(listOf(item.uri)) })
                     DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; tab = "Resize" })
                     DropdownMenuItem(text = { Text("Save a copy") }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
                     DropdownMenuItem(text = { Text("Save as") }, onClick = { menu = false; saveDialog = true })
@@ -142,7 +154,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                             }
                         }
                     )
-                    DropdownMenuItem(text = { Text("Start slideshow") }, onClick = { menu = false; slideshow = true })
+                    DropdownMenuItem(text = { Text("Start slideshow") }, onClick = { menu = false; onSlideshow(photos.ifEmpty { listOf(item) }, item.id) })
                 }
             }
         }
@@ -158,6 +170,17 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                         detectDragGestures(onDragStart = { active = listOf((it.x/size.width).coerceIn(0f,1f) to (it.y/size.height).coerceIn(0f,1f)) }, onDrag = { p,_ -> p.consume(); active = active + ((p.position.x/size.width).coerceIn(0f,1f) to (p.position.y/size.height).coerceIn(0f,1f)) }, onDragEnd = { if (active.size > 1) change(edit.copy(strokes=edit.strokes+InkStroke(active,inkColor.copy(alpha=opacity).toArgb(),inkWidth,erasing))); active=emptyList() }, onDragCancel = { active=emptyList() })
                     }) { active.zipWithNext().forEach { (a,b) -> drawLine(if (erasing) Color.Gray else inkColor.copy(alpha=opacity),Offset(a.first*size.width,a.second*size.height),Offset(b.first*size.width,b.second*size.height),inkWidth*minOf(size.width,size.height),cap=androidx.compose.ui.graphics.StrokeCap.Round) } }
                     if (tab == "Crop") CropOverlay(edit) { change(it) }
+                    if (tab != "Crop" && edit.text.isNotBlank()) {
+                        EditablePhotoText(edit, b.width, b.height, tab == "Text" && !busy,
+                            onChange = { edit = edit.copy(textPlacement = it) },
+                            onGestureFinished = { before ->
+                                if (before != edit) {
+                                    undo.add(before)
+                                    if (undo.size > 40) undo.removeAt(0)
+                                    redo.clear()
+                                }
+                            })
+                    }
                 }
             } else if (message.isEmpty()) CircularProgressIndicator()
         }
@@ -166,7 +189,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             TextButton(enabled=undo.isNotEmpty(),onClick={ redo.add(edit); edit=undo.removeAt(undo.lastIndex) }) { Text("Undo") }
             TextButton(enabled=redo.isNotEmpty(),onClick={ undo.add(edit); edit=redo.removeAt(redo.lastIndex) }) { Text("Redo") }
         }
-        LazyRow(contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Text","Stickers")) { t -> FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)}) } }
+        LazyRow(contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Text")) { t -> FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)}) } }
         Column(Modifier.fillMaxWidth().heightIn(max=215.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
             when(tab) {
                 "Crop" -> {
@@ -181,15 +204,81 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                 "Filters" -> Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { TextButton(onClick={change(edit.copy(saturation=1f,contrast=1f,brightness=0f))}){Text("Original")}; TextButton(onClick={change(edit.copy(saturation=0f))}){Text("B&W")}; TextButton(onClick={change(edit.copy(saturation=1.5f,contrast=1.1f))}){Text("Vivid")} }
                 "Adjust" -> { Text("Brightness"); Slider(edit.brightness,{change(edit.copy(brightness=it))},valueRange=-100f..100f); Text("Contrast"); Slider(edit.contrast,{change(edit.copy(contrast=it))},valueRange=.4f..1.8f); Text("Saturation"); Slider(edit.saturation,{change(edit.copy(saturation=it))},valueRange=0f..2f) }
                 "Draw" -> { Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) { listOf(Color.White,Color.Red,Color.Yellow,Color.Green,Color.Cyan,Color.Blue,Color.Magenta,Color.Black).forEach { c -> Box(Modifier.size(28.dp).background(c,CircleShape).clickable{inkColor=c;erasing=false}) } }; Row { TextButton(onClick={erasing=false;opacity=1f}){Text("Pen")}; TextButton(onClick={erasing=false;opacity=.35f}){Text("Marker")}; TextButton(onClick={erasing=true}){Text("Eraser")} }; Text("Width"); Slider(inkWidth,{inkWidth=it},valueRange=.005f..0.12f); Text("Opacity"); Slider(opacity,{opacity=it},valueRange=.1f..1f) }
-                "Text" -> OutlinedTextField(edit.text,{change(edit.copy(text=it))},label={Text("Add text")},modifier=Modifier.fillMaxWidth())
-                "Stickers" -> Row { listOf("♥","★","✓","☺").forEach { s -> TextButton(onClick={change(edit.copy(text=edit.text+s))}){Text(s)} } }
+                "Text" -> {
+                    OutlinedTextField(edit.text, { change(edit.copy(text = it)) }, label = { Text("Text") },
+                        modifier = Modifier.fillMaxWidth())
+                    Row {
+                        TextButton(onClick = { textColour = "Text color" }) { Text("Text color") }
+                        TextButton(onClick = { textColour = "Text background" }) { Text("Text background") }
+                    }
+                }
             }
         }
     }
-    if (slideshow) AlbumSlideshow(photos, startId = item.id) { slideshow = false }
 
+    textColour?.let { target ->
+        val foreground = target == "Text color"
+        val current = edit.textPlacement
+        MediaColorDialog(
+            initial = if (foreground) current.foreground else current.background,
+            onClose = { textColour = null }, title = target, allowTransparent = true
+        ) { color ->
+            change(edit.copy(textPlacement = if (foreground) current.copy(foreground = color) else current.copy(background = color)))
+            textColour = null
+        }
+    }
     if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onBack)
     if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})
+}
+
+@Composable
+private fun EditablePhotoText(
+    edit: PhotoEdit, width: Int, height: Int, editable: Boolean,
+    onChange: (PhotoTextPlacement) -> Unit, onGestureFinished: (PhotoEdit) -> Unit
+) {
+    val overlay = remember(edit.text, edit.textPlacement, width, height) {
+        PhotoTextLayout(edit.text, edit.textPlacement, width.toFloat(), height.toFloat())
+    }
+    val currentEdit by rememberUpdatedState(edit)
+    val currentOverlay by rememberUpdatedState(overlay)
+    val changeText by rememberUpdatedState(onChange)
+    val finishGesture by rememberUpdatedState(onGestureFinished)
+    val gestures = if (editable) Modifier.pointerInput(width, height) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            if (!currentOverlay.bounds.contains(down.position.x * width / size.width, down.position.y * height / size.height)) {
+                return@awaitEachGesture
+            }
+            val initial = currentEdit
+            var placement = initial.textPlacement
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.changes.none { it.pressed } || event.changes.any { it.isConsumed }) break
+                    val pan = event.calculatePan()
+                    val zoom = event.calculateZoom()
+                    placement = placement.copy(
+                        x = (placement.x + pan.x / size.width).coerceIn(0f, 1f),
+                        y = (placement.y + pan.y / size.height).coerceIn(0f, 1f),
+                        size = (placement.size * zoom).coerceIn(.015f, .5f)
+                    )
+                    changeText(placement)
+                    event.changes.forEach { it.consume() }
+                }
+            } finally {
+                if (placement != initial.textPlacement) finishGesture(initial)
+            }
+        }
+    } else Modifier
+    Canvas(Modifier.fillMaxSize().clipToBounds().then(gestures)) {
+        drawIntoCanvas { wrapped ->
+            val canvas = wrapped.nativeCanvas
+            canvas.save()
+            canvas.scale(size.width / width, size.height / height)
+            overlay.draw(canvas)
+            canvas.restore()
+        }
+    }
 }
 
 @Composable

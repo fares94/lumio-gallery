@@ -4,7 +4,7 @@ set -euo pipefail
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
 baseline=$(adb shell dumpsys package com.lumio.gallery)
-grep -F 'versionName=0.6.5' <<<"$baseline"
+grep -F 'versionName=0.6.6' <<<"$baseline"
 data_identity() {
   grep -E '^[[:space:]]+(userId|dataDir|firstInstallTime)=' <<<"$1"
 }
@@ -16,7 +16,7 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   upgraded=$(adb shell dumpsys package com.lumio.gallery)
-  grep -F 'versionName=0.6.6' <<<"$upgraded"
+  grep -F 'versionName=0.6.7' <<<"$upgraded"
   test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery

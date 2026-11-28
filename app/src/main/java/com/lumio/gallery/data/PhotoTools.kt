@@ -5,11 +5,53 @@ import android.content.Context
 import android.graphics.*
 import android.net.Uri
 import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import kotlin.math.ceil
 import java.io.OutputStream
 import kotlin.math.roundToInt
 
 data class InkStroke(val points: List<Pair<Float, Float>>, val color: Int, val width: Float, val erase: Boolean = false)
-data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val text: String = "")
+data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val text: String = "", val textPlacement: PhotoTextPlacement = PhotoTextPlacement())
+
+data class PhotoTextPlacement(
+    val x: Float = .5f,
+    val y: Float = .8f,
+    val size: Float = .07f,
+    val foreground: Int = Color.WHITE,
+    val background: Int = Color.TRANSPARENT
+)
+
+internal class PhotoTextLayout(text: String, placement: PhotoTextPlacement, width: Float, height: Float) {
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = placement.foreground
+        textSize = (minOf(width, height) * placement.size).coerceAtLeast(1f)
+    }
+    private val padding = (textPaint.textSize * .2f).coerceAtLeast(1f).coerceAtMost(width / 4)
+    private val lineWidth = ceil(Layout.getDesiredWidth(text, textPaint)).toInt()
+        .coerceIn(1, (width - padding * 2).toInt().coerceAtLeast(1))
+    private val textLayout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, lineWidth)
+        .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build()
+    private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = placement.background }
+    val bounds: RectF
+
+    init {
+        val boxWidth = lineWidth + padding * 2
+        val boxHeight = textLayout.height + padding * 2
+        val left = (placement.x * width - boxWidth / 2).coerceIn(0f, (width - boxWidth).coerceAtLeast(0f))
+        val top = (placement.y * height - boxHeight / 2).coerceIn(0f, (height - boxHeight).coerceAtLeast(0f))
+        bounds = RectF(left, top, left + boxWidth, top + boxHeight)
+    }
+
+    fun draw(canvas: Canvas) {
+        canvas.drawRoundRect(bounds, padding, padding, background)
+        canvas.save()
+        canvas.translate(bounds.left + padding, bounds.top + padding)
+        textLayout.draw(canvas)
+        canvas.restore()
+    }
+}
 
 fun readBitmap(context: Context, uri: Uri, maxSide: Int = 4096): Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -40,8 +82,7 @@ fun renderPhoto(source: Bitmap, e: PhotoEdit, includeInk: Boolean = true): Bitma
         canvas.drawBitmap(layer,0f,0f,null); layer.recycle()
     }
     if (includeInk && e.text.isNotBlank()) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = minOf(out.width,out.height)*.07f; textAlign = Paint.Align.CENTER; setShadowLayer(4f,1f,1f,Color.BLACK) }
-        canvas.drawText(e.text, out.width/2f, out.height*.83f, paint)
+        PhotoTextLayout(e.text, e.textPlacement, out.width.toFloat(), out.height.toFloat()).draw(canvas)
     }
     return out
 }

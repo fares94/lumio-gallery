@@ -350,7 +350,7 @@ class OfflineSearchIndex(private val context: Context) {
 
     internal suspend fun repairPeople() {
         val settings = context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
-        if (settings.getBoolean("faces_repaired_v1", false)) return
+        if (settings.getBoolean("faces_repaired_v2", false)) return
         val database = db.writableDatabase
         val coroutine = currentCoroutineContext()
         var lastBatteryCheck = 0L
@@ -371,7 +371,7 @@ class OfflineSearchIndex(private val context: Context) {
         } finally {
             database.endTransaction()
         }
-        settings.edit().putBoolean("faces_repaired_v1", true).apply()
+        settings.edit().putBoolean("faces_repaired_v2", true).apply()
         if (changed) {
             faceEdits.incrementAndGet()
             IndexUpdates.changed()

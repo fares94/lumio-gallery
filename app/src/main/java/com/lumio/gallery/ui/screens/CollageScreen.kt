@@ -385,7 +385,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
     }
     colorTarget?.let { target ->
         val initialColor = if (target == CollagePanel.BACKGROUND) draft.backgroundColor else draft.borderColor
-        CollageColorDialog(initialColor, { colorTarget = null }) { color ->
+        MediaColorDialog(initialColor, { colorTarget = null }) { color ->
             draft = if (target == CollagePanel.BACKGROUND) draft.copy(background = CollageBackground.SOLID, backgroundColor = color)
                 else draft.copy(borderColor = color)
             colorTarget = null
@@ -450,29 +450,36 @@ private fun CollageSlider(label: String, value: Float, max: Float, enabled: Bool
 }
 
 @Composable
-private fun CollageColorDialog(initial: Int, onClose: () -> Unit, onColor: (Int) -> Unit) {
+internal fun MediaColorDialog(
+    initial: Int, onClose: () -> Unit, title: String = "Custom colour", allowTransparent: Boolean = false,
+    onColor: (Int) -> Unit
+) {
     var red by remember { mutableFloatStateOf(android.graphics.Color.red(initial).toFloat()) }
     var green by remember { mutableFloatStateOf(android.graphics.Color.green(initial).toFloat()) }
     var blue by remember { mutableFloatStateOf(android.graphics.Color.blue(initial).toFloat()) }
-    val color = android.graphics.Color.rgb(red.roundToInt(), green.roundToInt(), blue.roundToInt())
+    var transparent by remember { mutableStateOf(allowTransparent && android.graphics.Color.alpha(initial) == 0) }
+    val color = if (transparent) android.graphics.Color.TRANSPARENT
+        else android.graphics.Color.rgb(red.roundToInt(), green.roundToInt(), blue.roundToInt())
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Custom colour") },
+        title = { Text(title) },
         text = {
             Column {
                 Box(Modifier.fillMaxWidth().height(42.dp).background(Color(color), RoundedCornerShape(8.dp)))
                 CollageChoices {
                     listOf(Color.White, Color.Black, Color.Red, Color.Yellow, Color.Green, Color.Blue).forEach { preset ->
                         FilterChip(color == preset.toArgb(), {
+                            transparent = false
                             red = preset.red * 255
                             green = preset.green * 255
                             blue = preset.blue * 255
                         }, label = { Box(Modifier.size(16.dp).background(preset, RoundedCornerShape(3.dp))) })
                     }
                 }
-                CollageSlider("Red", red, 255f, true) { red = it }
-                CollageSlider("Green", green, 255f, true) { green = it }
-                CollageSlider("Blue", blue, 255f, true) { blue = it }
+                if (allowTransparent) FilterChip(transparent, { transparent = !transparent }, label = { Text("Transparent") })
+                CollageSlider("Red", red, 255f, true) { transparent = false; red = it }
+                CollageSlider("Green", green, 255f, true) { transparent = false; green = it }
+                CollageSlider("Blue", blue, 255f, true) { transparent = false; blue = it }
             }
         },
         confirmButton = { TextButton(onClick = { onColor(color) }) { Text("Apply") } },

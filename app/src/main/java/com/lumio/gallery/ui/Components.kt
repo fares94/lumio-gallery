@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -72,6 +71,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.onLongClick as longClickSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -210,13 +211,18 @@ fun Thumb(
     favorite: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    badge: String? = null
+    badge: String? = null,
+    gridHandlesLongPress: Boolean = false
 ) {
     val ctx = LocalContext.current
     val request = remember(item.uri) { ImageRequest.Builder(ctx).data(item.uri).size(320).build() }
     val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
     Box(
-        Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.aspectRatio(1f)
+            .then(if (gridHandlesLongPress) Modifier.semantics {
+                longClickSemantics { onLongClick(); true }
+            } else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = if (gridHandlesLongPress) null else onLongClick)
     ) {
         AsyncImage(
             model = request,
@@ -297,7 +303,10 @@ fun MediaGrid(
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Fixed(cols),
-        modifier = Modifier.fillMaxSize().then(if(onDragSelect!=null)Modifier.pointerInput(itemMap){fun pick(p:androidx.compose.ui.geometry.Offset){val hit=state.layoutInfo.visibleItemsInfo.firstOrNull{p.x>=it.offset.x&&p.x<it.offset.x+it.size.width&&p.y>=it.offset.y&&p.y<it.offset.y+it.size.height};(hit?.key as? Long)?.let{itemMap[it]}?.let{dragSelect?.invoke(it)}};detectDragGesturesAfterLongPress(onDragStart={pick(it)},onDrag={c,_->c.consume();pick(c.position)})}else Modifier).pinchColumns(cols, 2, 7) {
+        modifier = Modifier.fillMaxSize().then(
+            if (onDragSelect != null) Modifier.dragSelectGrid(state, coroutine, itemMap) { dragSelect?.invoke(it) }
+            else Modifier
+        ).pinchColumns(cols, 2, 7) {
             cols = it
             vm.setColumns(prefsKey, it)
         },
@@ -323,7 +332,8 @@ fun MediaGrid(
                     favorite = m.id in favs,
                     onClick = { onClick(m) },
                     onLongClick = { onLongClick(m) },
-                    badge = badge(m)
+                    badge = badge(m),
+                    gridHandlesLongPress = onDragSelect != null
                 )
             }
         }

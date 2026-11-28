@@ -143,35 +143,56 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
 
     fun repair(db: SQLiteDatabase, checkActive: () -> Unit): Boolean {
         var changed = false
-        db.rawQuery("""
-            SELECT person, media_key FROM faces GROUP BY person, media_key HAVING COUNT(*) > 1
-        """.trimIndent(), null).use { repeated ->
-            while (repeated.moveToNext()) {
-                checkActive()
-                val args = arrayOf(repeated.getLong(0).toString(), repeated.getString(1))
-                val kept = mutableListOf<IndexedFace>()
-                val duplicates = mutableListOf<Long>()
-                db.rawQuery("SELECT id, embedding FROM faces WHERE person=? AND media_key=? ORDER BY id", args).use { rows ->
-                    while (rows.moveToNext()) {
-                        val face = decode(rows.getBlob(1))
-                        if (kept.any { sameDetection(it, face) }) duplicates.add(rows.getLong(0))
-                        else kept.add(face)
-                    }
-                }
-                for (id in duplicates) changed = db.delete("faces", "id=?", arrayOf(id.toString())) > 0 || changed
+        val repeatedKeys = buildList {
+            db.rawQuery("SELECT media_key FROM faces GROUP BY media_key HAVING COUNT(*) > 1", null).use { rows ->
+                while (rows.moveToNext()) { checkActive(); add(rows.getString(0)) }
             }
         }
+        for (key in repeatedKeys) {
+            checkActive()
+            val existing = mutableListOf<Pair<StoredFace, Boolean>>()
+            db.rawQuery("""
+                SELECT f.id, f.person, f.embedding, p.reviewed, p.name
+                FROM faces f JOIN people p ON p.id=f.person
+                WHERE f.media_key=? ORDER BY f.id
+            """.trimIndent(), arrayOf(key)).use { rows ->
+                while (rows.moveToNext()) {
+                    val face = StoredFace(rows.getLong(0), rows.getLong(1), decode(rows.getBlob(2)))
+                    val protected = rows.getInt(3) != 0 || encryption.decode("person", rows.getBlob(4)).isNotEmpty()
+                    existing.add(face to protected)
+                }
+            }
+            val kept = mutableListOf<Pair<StoredFace, Boolean>>()
+            for ((face, protected) in existing.sortedByDescending { it.second }) {
+                val duplicate = kept.any { (prior, priorProtected) ->
+                    if (face.person == prior.person) sameDetection(face.face, prior.face)
+                    else !(protected && priorProtected) &&
+                        overlap(face.face.bounds, prior.face.bounds) >= .78f &&
+                        faceSimilarity(face.face.embedding, prior.face.embedding) >= .93f
+                }
+                if (duplicate) {
+                    changed = db.delete("faces", "id=?", arrayOf(face.id.toString())) > 0 || changed
+                } else kept.add(face to protected)
+            }
+        }
+        if (changed) deleteEmptyPeople(db)
         revision = -1
         refreshSamples(db)
+        val named = mutableSetOf<Long>()
+        val reviewed = mutableSetOf<Long>()
         val candidates = buildList {
-            db.rawQuery("SELECT id, name FROM people WHERE reviewed=0 ORDER BY id", null).use { rows ->
+            db.rawQuery("SELECT id, name, reviewed FROM people ORDER BY id", null).use { rows ->
                 while (rows.moveToNext()) {
                     checkActive()
                     val id = rows.getLong(0)
-                    if ((samples[id]?.size ?: 0) >= 2 && encryption.decode("person", rows.getBlob(1)).isEmpty()) add(id)
+                    if (samples[id].isNullOrEmpty()) continue
+                    if (encryption.decode("person", rows.getBlob(1)).isNotEmpty()) named.add(id)
+                    if (rows.getInt(2) != 0) reviewed.add(id)
+                    add(id)
                 }
             }
         }
+        fun protected(person: Long) = person in named || person in reviewed
         val profiles = candidates.map { id -> samples.getValue(id).map { it.vector } }
         val rivals = IntArray(candidates.size) { -1 }
         val best = FloatArray(candidates.size) { -1f }
@@ -190,7 +211,13 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             checkActive()
             for (b in a + 1 until profiles.size) {
                 if (b % 128 == 0) checkActive()
-                val score = groupMatchScore(profiles[a], profiles[b], scores = comparisons)
+                val left = profiles[a]
+                val right = profiles[b]
+                val score = if (left.size == 1 || right.size == 1) {
+                    val sample = (if (left.size == 1) left else right).single()
+                    val others = if (left.size == 1) right else left
+                    secondStrongestMatch(sample, others).takeIf { it >= .89f } ?: continue
+                } else groupMatchScore(left, right, scores = comparisons)
                 if (score < .68f) continue
                 rank(a, b, score)
                 rank(b, a, score)
@@ -201,8 +228,17 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             if (b <= a || rivals[b] != a || best[a] < .78f ||
                 best[a] - runnerUp[a] < .07f || best[b] - runnerUp[b] < .07f) continue
             checkActive()
-            val target = candidates[a]
-            val source = candidates[b]
+            val first = candidates[a]
+            val second = candidates[b]
+            if (protected(first) && protected(second)) continue
+            val target = when {
+                protected(first) -> first
+                protected(second) -> second
+                profiles[b].size > profiles[a].size -> second
+                else -> first
+            }
+            if (target in reviewed && target !in named) continue
+            val source = if (target == first) second else first
             val sharePhoto = db.rawQuery("""
                 SELECT 1 FROM faces a JOIN records ra ON a.media_key=ra.k
                 JOIN records rb ON rb.uri=ra.uri JOIN faces b ON b.media_key=rb.k

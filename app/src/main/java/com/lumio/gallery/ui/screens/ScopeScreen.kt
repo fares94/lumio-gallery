@@ -28,13 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.*
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.animation.Crossfade
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.*
@@ -70,7 +63,8 @@ fun ScopeScreen(
     onOpen: (MediaItem) -> Unit,
     onSearch: () -> Unit = {},
     onSelectionChange: (Boolean) -> Unit = {},
-    onCollage: (List<Uri>) -> Unit
+    onCollage: (List<Uri>) -> Unit,
+    onSlideshow: (List<MediaItem>, Long?) -> Unit
 ) {
     val ctx = LocalContext.current
     val collator = java.text.Collator.getInstance(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
@@ -83,7 +77,6 @@ fun ScopeScreen(
     var searching by rememberSaveable(scope) { mutableStateOf(false) }
     var order by rememberSaveable(scope) { mutableStateOf("Newest") }
     var sortDialog by remember { mutableStateOf(false) }
-    var slideshow by remember { mutableStateOf(false) }
     val albumItems = remember(items, favs, scope, albums, records) { vm.albumItems(scope, items, favs, records, albums) }
     val list = remember(albumItems, records, favs, localQuery, order) { val l=albumItems.filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name A–Z"->l.sortedBy{it.name.lowercase()};"Name Z–A"->l.sortedByDescending{it.name.lowercase()};"Smallest"->l.sortedBy{it.size};"Largest"->l.sortedByDescending{it.size};else->if(scope=="recent")l else l.sortedByDescending{it.dateMs}} }
     var adding by remember { mutableStateOf(false) }
@@ -116,12 +109,15 @@ fun ScopeScreen(
     DisposableEffect(Unit) { onDispose { setNavHidden(false); onSelectionChange(false) } }
     BackHandler(selecting) { exitSelection() }
 
+    var deleteSelection by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var pendingTrash by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK && pendingTrash.isNotEmpty()) vm.recordTrash(pendingTrash)
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            if (pendingTrash.isNotEmpty()) vm.recordTrash(pendingTrash)
+            exitSelection()
+        }
         pendingTrash = emptyList()
         vm.refresh()
-        exitSelection()
     }
     val chosen = list.filter { it.id in selected }
 
@@ -153,8 +149,8 @@ fun ScopeScreen(
                         if (album?.kind == "album") add("Add items" to { adding = true; addIds = emptySet() })
                         add("Album settings" to { sortDialog = true })
                         add("Create" to { selecting = true; selected = list.map { it.id }.toSet(); creating = true })
-                        add("Start slideshow" to { slideshow = true })
                     }
+                    if (list.any { !it.isVideo }) add("Start slideshow" to { onSlideshow(list.filterNot { it.isVideo }, null) })
                     add("Select" to { selecting = true })
                     add("Sort" to { sortDialog = true })
                 }
@@ -165,13 +161,11 @@ fun ScopeScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            if (selecting && isTab) {
-                SelectionTopBar(selected.size, allSelected, ::toggleAll, ::exitSelection)
-            } else {
-                if (!scrollAlbumHeader) albumHeader()
-                if(searching) OutlinedTextField(localQuery,{localQuery=it},modifier=Modifier.fillMaxWidth().padding(12.dp),placeholder={Text("Search this album")},singleLine=true)
-                if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-            }
+            if (!scrollAlbumHeader) albumHeader()
+            if (searching) OutlinedTextField(localQuery, { localQuery = it }, modifier = Modifier.fillMaxWidth().padding(12.dp),
+                placeholder = { Text("Search this album") }, singleLine = true)
+            if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall)
             if (list.isEmpty()) {
                 EmptyState(if (scope == "duplicates") "No indexed exact duplicates in Camera or Screenshots." else "Nothing here yet")
             } else {
@@ -193,29 +187,33 @@ fun ScopeScreen(
             }
         }
         if (selecting) {
-            if (!isTab) {
-                Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()) {
-                    SelectionTopBar(selected.size, allSelected, ::toggleAll, ::exitSelection)
-                }
+            Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()) {
+                SelectionTopBar(selected.size, allSelected, ::toggleAll, ::exitSelection)
             }
             SelectionBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enabled = selected.isNotEmpty(),
                 onShare = { shareItems(ctx, chosen) },
                 onFavorite = { vm.toggleFav(selected); exitSelection() },
-                onDelete = {
-                    pendingTrash = chosen
-                    launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(chosen)).build())
-                }, onCreate = { creating = true }, onMore = { more = true }
+                onDelete = { deleteSelection = chosen }, onCreate = { creating = true }, onMore = { more = true }
             )
         }
     }
+    if (deleteSelection.isNotEmpty()) DeleteMediaDialog(
+        onCancel = { deleteSelection = emptyList() },
+        onDelete = {
+            pendingTrash = deleteSelection
+            deleteSelection = emptyList()
+            launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(pendingTrash)).build())
+        }
+    )
     coverDialog()
     if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Largest", "Name A–Z", "Name Z–A", "Newest", "Oldest", "Smallest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
-    if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
         Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
-        listOf("Collage", "GIF", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable {
+        val actions = if (canCreateCollage(chosen)) listOf("Collage", "GIF", "Movie", "PDF")
+            else listOf("GIF", "Movie", "PDF")
+        actions.forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable {
             creating = false
             if (kind == "Collage") onCollage(chosen.filterNot { it.isVideo }.map { it.uri })
             else exportKind = kind
@@ -277,16 +275,4 @@ fun ScopeScreen(
             MediaGrid(items, favs, "album_picker", vm, true, addIds, onClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, onLongClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, bottomPadding = 8.dp)
         }
     }, confirmButton = { TextButton(enabled = addIds.isNotEmpty(), onClick = { vm.addToAlbum(scope, items.filter { it.id in addIds }.map { it.uri.toString() }.toSet()); adding = false }) { Text("Add ${addIds.size}") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
-}
-
-@Composable
-internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long? = null, onClose: () -> Unit) {
-    var page by remember { mutableStateOf(photos.indexOfFirst { it.id == startId }.coerceAtLeast(0)) };var seconds by remember { mutableStateOf(3f) };var paused by remember { mutableStateOf(false) }
-    LaunchedEffect(page,seconds,paused){if(!paused&&photos.size>1){delay((seconds*1000).toLong());page=(page+1)%photos.size}}
-    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            if(photos.isNotEmpty()) Crossfade(targetState=page,modifier=Modifier.weight(1f),label="slideshow"){p->AsyncImage(photos.getOrNull(p)?.uri,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)} else Text("No photos")
-            Text("${seconds.toInt()} seconds");Slider(seconds,{seconds=it},valueRange=1f..10f);Row{TextButton(onClick={paused=!paused}){Text(if(paused)"Resume" else "Pause")};TextButton(onClick=onClose){Text("Close")}}
-        }
-    }
 }

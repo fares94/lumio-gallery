@@ -250,6 +250,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         }
     }
     BackHandler(showInfo) { setInfo(false) }
+    var deleteTarget by remember { mutableStateOf<MediaItem?>(null) }
     var pendingTrash by remember { mutableStateOf<MediaItem?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) pendingTrash?.let { vm.recordTrash(listOf(it)) }
@@ -433,8 +434,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }
                     IconButton(onClick = {
-                        pendingTrash = current
-                        launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(current))).build())
+                        deleteTarget = current
                     }) {
                         Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color.White)
                     }
@@ -508,6 +508,16 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
 
     }
 
+    deleteTarget?.let { target ->
+        DeleteMediaDialog(
+            onCancel = { deleteTarget = null },
+            onDelete = {
+                deleteTarget = null
+                pendingTrash = target
+                launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(target))).build())
+            }
+        )
+    }
     if (gifDialog && current != null) GifDialog(listOf(current), { gifDialog = false }, { vm.refresh(); gifDialog = false })
     renameTarget?.let { item ->
         AlertDialog(

@@ -234,7 +234,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.refresh()
-        selected = emptySet()
+        if (it.resultCode == android.app.Activity.RESULT_OK) selected = emptySet()
     }
     val target: List<MediaItem> = if (selected.isEmpty()) trash else trash.filter { it.id in selected }
     val suffix = if (selected.isEmpty()) "all" else "${selected.size}"
@@ -279,18 +279,12 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
             }
         }
     }
-    if (confirmDelete.isNotEmpty()) AlertDialog(
-        onDismissRequest = { confirmDelete = emptyList() },
-        title = { Text("Permanently delete ${confirmDelete.size} items?") },
-        text = { Text("These items will be removed from this device.") },
-        confirmButton = {
-            TextButton(onClick = {
-                val request = vm.deleteForeverIntent(confirmDelete)
-                confirmDelete = emptyList()
-                launcher.launch(IntentSenderRequest.Builder(request).build())
-            }) { Text("Delete forever") }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = emptyList() }) { Text("Cancel") } }
+    if (confirmDelete.isNotEmpty()) DeleteMediaDialog(
+        onCancel = { confirmDelete = emptyList() },
+        onDelete = {
+            val request = vm.deleteForeverIntent(confirmDelete)
+            confirmDelete = emptyList()
+            launcher.launch(IntentSenderRequest.Builder(request).build())
+        }
     )
-
 }

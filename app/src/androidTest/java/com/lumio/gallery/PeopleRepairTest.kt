@@ -1,8 +1,10 @@
 package com.lumio.gallery
 
+import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
 import androidx.test.platform.app.InstrumentationRegistry
+import java.nio.ByteBuffer
 import com.lumio.gallery.data.IndexEncryption
 import com.lumio.gallery.data.IndexedFace
 import com.lumio.gallery.data.PeopleMatcher
@@ -65,10 +67,39 @@ class PeopleRepairTest {
         }
         db.execSQL("""INSERT INTO faces(media_key, person, embedding)
             SELECT media_key, person, embedding FROM faces WHERE media_key='one'""")
+        val different = ByteBuffer.allocate(28)
+        for (coordinate in listOf(.1f, .1f, .4f, .4f, 0f, 1f, 0f)) different.putFloat(coordinate)
+        db.update("faces", ContentValues().apply { put("embedding", encryption.encode("face", different.array())) },
+            "person=?", arrayOf(reviewed.toString()))
         assertTrue(matcher.repair(db) {})
         assertEquals(listOf(1L), db.values("SELECT COUNT(*) FROM faces WHERE media_key='one'"))
         assertTrue(db.values("SELECT id FROM people").contains(reviewed))
         assertFalse(db.values("SELECT id FROM people").contains(duplicate))
         assertFalse(matcher.repair(db) {})
+    }
+
+    @Test fun replayedFaceCannotRequestNamingAgainAndDistinctPeopleRemain() = database { db ->
+        val matcher = PeopleMatcher(encryption)
+        val other = IndexedFace(RectF(.55f, .1f, .85f, .4f), floatArrayOf(0f, 1f, 0f))
+        db.record("portrait")
+        matcher.addFaces(db, "portrait", "portrait", "", listOf(face, other))
+        val named = db.values("SELECT person FROM faces ORDER BY id").first()
+        db.update("people", ContentValues().apply {
+            put("name", encryption.encode("person", "Existing name".toByteArray()))
+            put("reviewed", 1)
+        }, "id=?", arrayOf(named.toString()))
+        val replay = newPerson(db, encryption)
+        db.execSQL("""INSERT INTO faces(media_key, person, embedding)
+            SELECT media_key, ?, embedding FROM faces WHERE person=?""", arrayOf(replay, named))
+        assertEquals(3, db.values("SELECT person FROM faces").size)
+        assertTrue(matcher.repair(db) {})
+        matcher.addFaces(db, "portrait", "portrait", "", listOf(face, other))
+        assertEquals(2, db.values("SELECT person FROM faces").distinct().size)
+        assertFalse(db.values("SELECT id FROM people").contains(replay))
+        assertTrue(db.values("SELECT person FROM faces").contains(named))
+        db.rawQuery("SELECT name FROM people WHERE id=?", arrayOf(named.toString())).use {
+            assertTrue(it.moveToFirst())
+            assertEquals("Existing name", encryption.decode("person", it.getBlob(0)).decodeToString())
+        }
     }
 }

@@ -31,6 +31,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.lumio.gallery.data.MediaItem
+import com.lumio.gallery.ui.screens.AlbumSlideshow
 import com.lumio.gallery.ui.screens.AlbumsScreen
 import com.lumio.gallery.ui.screens.CollectionsScreen
 import com.lumio.gallery.ui.screens.MenuPopup
@@ -52,12 +54,19 @@ fun GalleryApp(vm: GalleryViewModel) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     var collage by remember { mutableStateOf<List<Uri>?>(null) }
+    var slideshow by remember { mutableStateOf<Pair<List<MediaItem>, Long?>?>(null) }
     val focus = LocalFocusManager.current
     fun openCollage(photos: List<Uri>) {
         focus.clearFocus()
         collage = photos
     }
-    val showNav = route in TAB_ROUTES && !navHidden && collage == null
+    fun openSlideshow(photos: List<MediaItem>, start: Long?) {
+        if (photos.isEmpty()) return
+        focus.clearFocus()
+        slideshow = photos to start
+    }
+    val overlay = collage != null || slideshow != null
+    val showNav = route in TAB_ROUTES && !navHidden && !overlay
     val context = LocalContext.current
     var lastBack by remember(route) { mutableStateOf<Long?>(null) }
     var exitToast by remember { mutableStateOf<Toast?>(null) }
@@ -69,7 +78,7 @@ fun GalleryApp(vm: GalleryViewModel) {
     Box(Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
-            modifier = if (collage == null) Modifier else Modifier.clearAndSetSemantics {},
+            modifier = if (!overlay) Modifier else Modifier.clearAndSetSemantics {},
             startDestination = "pictures",
             enterTransition = { fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) },
             exitTransition = { fadeOut(tween(150)) },
@@ -77,7 +86,7 @@ fun GalleryApp(vm: GalleryViewModel) {
             popExitTransition = { fadeOut(tween(150)) }
         ) {
             composable("pictures") {
-                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it.id) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage)
+                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it.id) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
             }
             composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }, { tabSelecting = it }) { openScope(it) } }
             composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }, { nav.navigate("people") }) { openScope(it) } }
@@ -90,7 +99,7 @@ fun GalleryApp(vm: GalleryViewModel) {
                 arguments = listOf(navArgument("scope") { type = NavType.StringType })
             ) { e ->
                 val s = e.arguments?.getString("scope") ?: "all"
-                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed:$s", it.id) }, onSearch = { nav.navigate("search") }, onCollage = ::openCollage)
+                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed:$s", it.id) }, onSearch = { nav.navigate("search") }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
             }
             composable(
                 "viewer/{scope}/{id}",
@@ -106,7 +115,7 @@ fun GalleryApp(vm: GalleryViewModel) {
             composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 val id = e.arguments?.getLong("id") ?: 0L
                 val item = vm.items.value.firstOrNull { it.id == id }
-                if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() }, ::openCollage)
+                if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() }, ::openSlideshow)
             }
             composable("people") {
                 PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})
@@ -144,8 +153,9 @@ fun GalleryApp(vm: GalleryViewModel) {
             }
         }
         collage?.let { CollageScreen(it, { collage = null }, { vm.refresh() }) }
+        slideshow?.let { (photos, start) -> AlbumSlideshow(photos, start) { slideshow = null } }
     }
-    BackHandler(route in TAB_ROUTES && !tabSelecting && collage == null) {
+    BackHandler(route in TAB_ROUTES && !tabSelecting && !overlay) {
         val now = SystemClock.elapsedRealtime()
         val previous = lastBack
         exitToast?.cancel()
