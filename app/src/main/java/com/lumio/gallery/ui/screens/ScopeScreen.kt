@@ -1,5 +1,6 @@
 package com.lumio.gallery.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -68,7 +69,8 @@ fun ScopeScreen(
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onSearch: () -> Unit = {},
-    onSelectionChange: (Boolean) -> Unit = {}
+    onSelectionChange: (Boolean) -> Unit = {},
+    onCollage: (List<Uri>) -> Unit
 ) {
     val ctx = LocalContext.current
     val collator = java.text.Collator.getInstance(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
@@ -213,7 +215,11 @@ fun ScopeScreen(
     if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
         Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
-        listOf("Collage", "GIF", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable { creating = false; exportKind = kind }) }
+        listOf("Collage", "GIF", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable {
+            creating = false
+            if (kind == "Collage") onCollage(chosen.filterNot { it.isVideo }.map { it.uri })
+            else exportKind = kind
+        }) }
     }
     if (exportKind == "GIF") GifDialog(
         chosen.filterNot { it.isVideo }, { exportKind = "" }, {
@@ -223,10 +229,7 @@ fun ScopeScreen(
             exitSelection()
         }
     )
-    if (exportKind == "Collage") {
-        CollageDialog(chosen.filterNot { it.isVideo }.map { it.uri }, { exportKind = "" }, { vm.refresh() })
-    }
-    if (exportKind.isNotEmpty() && exportKind !in setOf("GIF", "Collage")) AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
+    if (exportKind.isNotEmpty() && exportKind != "GIF") AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
         Text("${chosen.count { !it.isVideo }} selected photos. Videos are not included.")
     }, confirmButton = { TextButton(enabled = !busy && chosen.any { !it.isVideo }, onClick = {
         val selection=chosen;val kind=exportKind;busy=true;exportKind="";message="Creating $kind…"

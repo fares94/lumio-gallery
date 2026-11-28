@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
@@ -34,12 +35,15 @@ class CollageInsetsTest {
     @Test fun lightToolbarFits() = verifyToolbar(dark = false)
     @Test fun darkToolbarFits() = verifyToolbar(dark = true)
 
-    @Test fun modalToolbarStaysReachableAndSystemBackAsksBeforeDiscarding() {
+    @Test fun overlayToolbarStaysReachableAndSystemBackAsksBeforeDiscarding() {
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         val exited = mutableStateOf(false)
         compose.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                if (!exited.value) CollageScreen(emptyList(), onClose = { exited.value = true }, onSaved = {}, asDialog = true)
+                Box(Modifier.fillMaxSize()) {
+                    Text("Gallery")
+                    if (!exited.value) CollageScreen(emptyList(), onClose = { exited.value = true }, onSaved = {})
+                }
             }
         }
         val labels = listOf("Layout", "Background", "Border", "Aspect ratio")

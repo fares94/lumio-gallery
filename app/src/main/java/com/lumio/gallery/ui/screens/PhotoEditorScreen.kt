@@ -1,5 +1,6 @@
 package com.lumio.gallery.ui.screens
 
+import android.net.Uri
 import android.app.Activity
 import android.graphics.Bitmap
 import android.provider.MediaStore
@@ -41,7 +42,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) {
+fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit, onCollage: (List<Uri>) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var edit by remember { mutableStateOf(PhotoEdit()) }
@@ -53,7 +54,6 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var collage by remember { mutableStateOf(false) }
     var slideshow by remember { mutableStateOf(false) }
     val gallery by vm.items.collectAsState()
     val photos = remember(gallery) { gallery.filterNot { it.isVideo } }
@@ -112,7 +112,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             }) { Text("Save") }
             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert,"More") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Create collage") }, onClick = { menu = false; collage = true })
+                    DropdownMenuItem(text = { Text("Create collage") }, onClick = { menu = false; onCollage(listOf(item.uri)) })
                     DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; tab = "Resize" })
                     DropdownMenuItem(text = { Text("Save a copy") }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
                     DropdownMenuItem(text = { Text("Save as") }, onClick = { menu = false; saveDialog = true })
@@ -187,7 +187,6 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         }
     }
     if (slideshow) AlbumSlideshow(photos, startId = item.id) { slideshow = false }
-    if (collage) CollageDialog(listOf(item.uri), { collage = false }, onSaved)
 
     if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onBack)
     if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})

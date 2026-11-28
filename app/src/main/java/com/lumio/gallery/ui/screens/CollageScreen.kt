@@ -42,8 +42,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.lumio.gallery.R
 import com.lumio.gallery.data.imageFormats
 import com.lumio.gallery.data.readBitmap
@@ -69,13 +67,8 @@ private enum class CollageRatio(val label: String, val width: Int, val height: I
 }
 
 @Composable
-internal fun CollageDialog(initial: List<Uri>, onClose: () -> Unit, onSaved: () -> Unit) {
-    CollageScreen(initial, onClose, onSaved, asDialog = true)
-}
-
-@Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () -> Unit, asDialog: Boolean = false) {
+internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
     val coroutine = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
@@ -99,7 +92,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
             if (draft != savedDraft) confirmExit = true else onClose()
         }
     }
-    BackHandler(enabled = !asDialog) { requestBack() }
+    BackHandler { requestBack() }
 
     val imageRequest = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val add = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MaxCollagePhotos)) { picked ->
@@ -164,223 +157,224 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
     val doSelect by rememberUpdatedState<(Int) -> Unit>(::selectPhoto)
     val canExport = !busy && draft.photos.isNotEmpty() && photoUris.all { previewPhotos[it] != null } &&
         (backgroundSource == null || background != null)
-    val editor: @Composable () -> Unit = {
-        Surface(Modifier.fillMaxSize()) {
-            val safeInsets = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
-            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safeInsets)) {
-                val panelHeight = minOf(190.dp, maxHeight * .36f)
-                Column(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(1f).fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = ::requestBack, enabled = !busy) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-                            }
-                            Text(stringResource(R.string.menu_studio), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { add.launch(imageRequest) }, enabled = !busy && draft.photos.size < MaxCollagePhotos) {
-                                Icon(Icons.Outlined.AddPhotoAlternate, "Add photos")
-                            }
-                            IconButton(onClick = { export = true }, enabled = canExport) { Icon(Icons.Outlined.Share, "Share") }
-                            IconButton(onClick = { export = false }, enabled = canExport) { Icon(Icons.Outlined.Save, "Save") }
+    Surface(Modifier.fillMaxSize().pointerInput(Unit) {
+        // The full-screen editor owns touches in empty areas when launched over a gallery screen.
+        awaitPointerEventScope { while (true) awaitPointerEvent() }
+    }) {
+        val safeInsets = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safeInsets)) {
+            val panelHeight = minOf(190.dp, maxHeight * .36f)
+            Column(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = ::requestBack, enabled = !busy) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                         }
-                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        BoxWithConstraints(
-                            Modifier.weight(1f).fillMaxWidth().padding(12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (draft.photos.isEmpty()) {
-                                FilledTonalButton(onClick = { add.launch(imageRequest) }) { Text("Add photos") }
-                            } else {
-                                val previewWidth = minOf(maxWidth, maxHeight * draft.ratio)
-                                val previewHeight = previewWidth / draft.ratio
-                                Canvas(
-                                    Modifier.size(previewWidth, previewHeight)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                        .pointerInput(busy) {
-                                            if (busy) return@pointerInput
-                                            awaitEachGesture {
-                                                val down = awaitFirstDown()
-                                                val geometry = CollageGeometry(currentDraft, size.width.toFloat(), size.height.toFloat())
-                                                if (size.width == 0 || size.height == 0) return@awaitEachGesture
-                                                val x = down.position.x
-                                                val y = down.position.y
-                                                val split = currentDraft.layout == CollageLayout.SPLIT
-                                                val handle = 18.dp.toPx()
-                                                val divider = split && geometry.columns == 2 &&
-                                                    abs(x - geometry.dividerX()) <= handle && abs(y - geometry.verticalHandleY()) <= handle
-                                                val row = if (split && !divider && abs(x - geometry.width / 2) <= handle)
-                                                    (1 until geometry.rows).minByOrNull { abs(y - geometry.dividerY(it)) }
-                                                        ?.takeIf { abs(y - geometry.dividerY(it)) <= handle } else null
-                                                val photoIndex = geometry.hit(x, y)
-                                                val id = photoIndex?.let { geometry.draft.photos[it].id }
-                                                var movement = Offset.Zero
-                                                var moved = false
-                                                do {
-                                                    val event = awaitPointerEvent()
-                                                    val pan = event.calculatePan()
-                                                    val zoom = event.calculateZoom()
-                                                    val rotation = event.calculateRotation()
-                                                    movement += pan
-                                                    val transforming = event.changes.count { it.pressed && it.previousPressed } > 1
-                                                    if (!moved && (movement.getDistance() > viewConfiguration.touchSlop || transforming)) {
-                                                        moved = true
-                                                        if (id != null && row == null && !divider && !swapping) {
-                                                            selected = id
-                                                            if (currentDraft.layout == CollageLayout.FREEFORM && !crop) {
-                                                                val photo = draft.photos.first { it.id == id }
-                                                                draft = draft.copy(photos = draft.photos.filterNot { it.id == id } + photo)
-                                                            }
+                        Text(stringResource(R.string.menu_studio), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { add.launch(imageRequest) }, enabled = !busy && draft.photos.size < MaxCollagePhotos) {
+                            Icon(Icons.Outlined.AddPhotoAlternate, "Add photos")
+                        }
+                        IconButton(onClick = { export = true }, enabled = canExport) { Icon(Icons.Outlined.Share, "Share") }
+                        IconButton(onClick = { export = false }, enabled = canExport) { Icon(Icons.Outlined.Save, "Save") }
+                    }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    BoxWithConstraints(
+                        Modifier.weight(1f).fillMaxWidth().padding(12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (draft.photos.isEmpty()) {
+                            FilledTonalButton(onClick = { add.launch(imageRequest) }) { Text("Add photos") }
+                        } else {
+                            val previewWidth = minOf(maxWidth, maxHeight * draft.ratio)
+                            val previewHeight = previewWidth / draft.ratio
+                            Canvas(
+                                Modifier.size(previewWidth, previewHeight)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .pointerInput(busy) {
+                                        if (busy) return@pointerInput
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown()
+                                            val geometry = CollageGeometry(currentDraft, size.width.toFloat(), size.height.toFloat())
+                                            if (size.width == 0 || size.height == 0) return@awaitEachGesture
+                                            val x = down.position.x
+                                            val y = down.position.y
+                                            val split = currentDraft.layout == CollageLayout.SPLIT
+                                            val handle = 18.dp.toPx()
+                                            val divider = split && geometry.columns == 2 &&
+                                                abs(x - geometry.dividerX()) <= handle && abs(y - geometry.verticalHandleY()) <= handle
+                                            val row = if (split && !divider && abs(x - geometry.width / 2) <= handle)
+                                                (1 until geometry.rows).minByOrNull { abs(y - geometry.dividerY(it)) }
+                                                    ?.takeIf { abs(y - geometry.dividerY(it)) <= handle } else null
+                                            val photoIndex = geometry.hit(x, y)
+                                            val id = photoIndex?.let { geometry.draft.photos[it].id }
+                                            var movement = Offset.Zero
+                                            var moved = false
+                                            do {
+                                                val event = awaitPointerEvent()
+                                                val pan = event.calculatePan()
+                                                val zoom = event.calculateZoom()
+                                                val rotation = event.calculateRotation()
+                                                movement += pan
+                                                val transforming = event.changes.count { it.pressed && it.previousPressed } > 1
+                                                if (!moved && (movement.getDistance() > viewConfiguration.touchSlop || transforming)) {
+                                                    moved = true
+                                                    if (id != null && row == null && !divider && !swapping) {
+                                                        selected = id
+                                                        if (currentDraft.layout == CollageLayout.FREEFORM && !crop) {
+                                                            val photo = draft.photos.first { it.id == id }
+                                                            draft = draft.copy(photos = draft.photos.filterNot { it.id == id } + photo)
                                                         }
                                                     }
-                                                    if (moved && !swapping) {
-                                                        val current = draft
-                                                        val currentGeometry = CollageGeometry(current, geometry.width, geometry.height)
-                                                        when {
-                                                            row != null -> {
-                                                                val separation = minOf(.035f, .35f / currentGeometry.rows)
-                                                                val minimum = (currentGeometry.dividerY(row - 1) - currentGeometry.margin) / currentGeometry.contentHeight + separation
-                                                                val maximum = (currentGeometry.dividerY(row + 1) - currentGeometry.margin) / currentGeometry.contentHeight - separation
-                                                                val value = (currentGeometry.dividerY(row) - currentGeometry.margin + pan.y) / currentGeometry.contentHeight
-                                                                draft = current.copy(rowCuts = current.rowCuts + (row to value.coerceIn(minimum, maximum)))
-                                                            }
-                                                            divider -> draft = current.copy(split = (current.split + pan.x / currentGeometry.contentWidth).coerceIn(.15f, .85f))
-                                                            id != null -> {
-                                                                val tile = geometry.tile(checkNotNull(photoIndex))
-                                                                val freeform = current.layout == CollageLayout.FREEFORM && !crop
-                                                                draft = current.copy(photos = current.photos.map { photo ->
-                                                                    if (photo.id != id) photo else if (freeform) photo.copy(
-                                                                        x = (photo.x + pan.x / geometry.width).coerceIn(.08f, .92f),
-                                                                        y = (photo.y + pan.y / geometry.height).coerceIn(.08f, .92f),
-                                                                        size = (photo.size * zoom).coerceIn(.25f, 3f),
-                                                                        angle = (photo.angle + rotation) % 360
-                                                                    ) else photo.copy(
-                                                                        zoom = (photo.zoom * zoom).coerceIn(1f, 6f),
-                                                                        panX = (photo.panX + pan.x / tile.width()).coerceIn(-4f, 4f),
-                                                                        panY = (photo.panY + pan.y / tile.height()).coerceIn(-4f, 4f)
-                                                                    )
-                                                                })
-                                                            }
+                                                }
+                                                if (moved && !swapping) {
+                                                    val current = draft
+                                                    val currentGeometry = CollageGeometry(current, geometry.width, geometry.height)
+                                                    when {
+                                                        row != null -> {
+                                                            val separation = minOf(.035f, .35f / currentGeometry.rows)
+                                                            val minimum = (currentGeometry.dividerY(row - 1) - currentGeometry.margin) / currentGeometry.contentHeight + separation
+                                                            val maximum = (currentGeometry.dividerY(row + 1) - currentGeometry.margin) / currentGeometry.contentHeight - separation
+                                                            val value = (currentGeometry.dividerY(row) - currentGeometry.margin + pan.y) / currentGeometry.contentHeight
+                                                            draft = current.copy(rowCuts = current.rowCuts + (row to value.coerceIn(minimum, maximum)))
                                                         }
-                                                        event.changes.forEach { it.consume() }
+                                                        divider -> draft = current.copy(split = (current.split + pan.x / currentGeometry.contentWidth).coerceIn(.15f, .85f))
+                                                        id != null -> {
+                                                            val tile = geometry.tile(checkNotNull(photoIndex))
+                                                            val freeform = current.layout == CollageLayout.FREEFORM && !crop
+                                                            draft = current.copy(photos = current.photos.map { photo ->
+                                                                if (photo.id != id) photo else if (freeform) photo.copy(
+                                                                    x = (photo.x + pan.x / geometry.width).coerceIn(.08f, .92f),
+                                                                    y = (photo.y + pan.y / geometry.height).coerceIn(.08f, .92f),
+                                                                    size = (photo.size * zoom).coerceIn(.25f, 3f),
+                                                                    angle = (photo.angle + rotation) % 360
+                                                                ) else photo.copy(
+                                                                    zoom = (photo.zoom * zoom).coerceIn(1f, 6f),
+                                                                    panX = (photo.panX + pan.x / tile.width()).coerceIn(-4f, 4f),
+                                                                    panY = (photo.panY + pan.y / tile.height()).coerceIn(-4f, 4f)
+                                                                )
+                                                            })
+                                                        }
                                                     }
-                                                } while (event.changes.any { it.pressed })
-                                                if (!moved && id != null) doSelect(id)
-                                            }
-                                        }
-                                ) {
-                                    if (size.width <= 0f || size.height <= 0f) return@Canvas
-                                    drawIntoCanvas { canvas ->
-                                        drawCollage(canvas.nativeCanvas, CollageGeometry(draft, size.width, size.height), background, selected, accent) { photo, _, draw ->
-                                            previewPhotos[photo.uri]?.let(draw)
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                            } while (event.changes.any { it.pressed })
+                                            if (!moved && id != null) doSelect(id)
                                         }
                                     }
-                                }
-                            }
-                        }
-                        if (selected != null) {
-                            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { replace.launch(imageRequest) }, enabled = !busy) { Text("Replace") }
-                                TextButton(onClick = {
-                                    draft = draft.copy(photos = draft.photos.filterNot { it.id == selected }, rowCuts = emptyMap())
-                                    selected = draft.photos.firstOrNull()?.id
-                                    swapping = false
-                                }, enabled = !busy) { Text("Remove") }
-                                TextButton(onClick = { swapping = !swapping }, enabled = !busy && draft.photos.size > 1) {
-                                    Text(if (swapping) "Tap another photo to swap" else "Swap")
-                                }
-                                if (draft.layout == CollageLayout.FREEFORM) {
-                                    FilterChip(crop, { crop = !crop }, label = { Text("Adjust crop") }, enabled = !busy)
-                                }
-                            }
-                        }
-                        if (photoUris.any { previewPhotos.containsKey(it) && previewPhotos[it] == null }) {
-                            Text("A photo is unavailable. Replace or remove it.", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
-                        }
-                        if (panel != null) {
-                            Column(Modifier.fillMaxWidth().heightIn(max = panelHeight).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-                                when (panel) {
-                                    CollagePanel.LAYOUT -> CollageChoices {
-                                        CollageLayout.entries.forEach { template ->
-                                            FilterChip(draft.layout == template, {
-                                                draft = draft.copy(layout = template, rowCuts = emptyMap())
-                                                crop = false
-                                            }, label = { Text(template.label) }, enabled = !busy)
-                                        }
+                            ) {
+                                if (size.width <= 0f || size.height <= 0f) return@Canvas
+                                drawIntoCanvas { canvas ->
+                                    drawCollage(canvas.nativeCanvas, CollageGeometry(draft, size.width, size.height), background, selected, accent) { photo, _, draw ->
+                                        previewPhotos[photo.uri]?.let(draw)
                                     }
-                                    CollagePanel.BACKGROUND -> {
-                                        CollageChoices {
-                                            FilterChip(draft.background == CollageBackground.SOLID, { colorTarget = CollagePanel.BACKGROUND }, label = { Text("Solid colour") }, enabled = !busy)
-                                            FilterChip(draft.background == CollageBackground.IMAGE, { backgroundImage.launch(imageRequest) }, label = { Text("Custom image") }, enabled = !busy)
-                                            FilterChip(draft.background == CollageBackground.BLUR, {
-                                                val source = draft.photos.firstOrNull { it.id == selected }?.uri
-                                                draft = draft.copy(background = CollageBackground.BLUR, backgroundUri = source)
-                                            }, label = { Text("Blur photo") }, enabled = !busy && draft.photos.isNotEmpty())
-                                            FilterChip(draft.background == CollageBackground.NONE, {
-                                                draft = draft.copy(background = CollageBackground.NONE, backgroundUri = null)
-                                            }, label = { Text("No background") }, enabled = !busy)
-                                        }
-                                        if (draft.background == CollageBackground.BLUR) {
-                                            CollageSlider("Blur strength", draft.blur, 1f, !busy) { draft = draft.copy(blur = it) }
-                                        }
-                                    }
-                                    CollagePanel.BORDER -> {
-                                        CollageChoices {
-                                            TextButton(onClick = { colorTarget = CollagePanel.BORDER }, enabled = !busy) { Text("Border colour") }
-                                            TextButton(onClick = { draft = draft.copy(borderColor = android.graphics.Color.TRANSPARENT) }, enabled = !busy) { Text("Clear colour") }
-                                        }
-                                        CollageSlider("Corner radius", draft.radius, .15f, !busy) { draft = draft.copy(radius = it) }
-                                        CollageSlider("Spacing", draft.spacing, .12f, !busy) { draft = draft.copy(spacing = it) }
-                                        CollageSlider("Outer margins", draft.margin, .16f, !busy) { draft = draft.copy(margin = it) }
-                                    }
-                                    CollagePanel.RATIO -> {
-                                        CollageChoices {
-                                            FilterChip(!landscape, { updateRatio(ratio, false) }, label = { Text("Portrait") }, enabled = !busy)
-                                            FilterChip(landscape, { updateRatio(ratio, true) }, label = { Text("Landscape") }, enabled = !busy)
-                                        }
-                                        CollageChoices {
-                                            CollageRatio.entries.forEach { option ->
-                                                FilterChip(ratio == option, { updateRatio(option, landscape) }, label = { Text(option.label(landscape)) }, enabled = !busy)
-                                            }
-                                        }
-                                    }
-                                    null -> Unit
                                 }
                             }
                         }
                     }
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
-                            CollagePanel.entries.forEach { option ->
-                                val active = panel == option
-                                TextButton(
-                                    onClick = { panel = if (active) null else option },
-                                    enabled = !busy,
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 5.dp),
-                                    colors = ButtonDefaults.textButtonColors(
-                                        containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
-                                    )
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        when (option) {
-                                            CollagePanel.LAYOUT -> Icon(Icons.Outlined.GridView, null)
-                                            CollagePanel.BACKGROUND -> Icon(Icons.Outlined.Wallpaper, null)
-                                            CollagePanel.BORDER -> Icon(Icons.Outlined.BorderAll, null)
-                                            CollagePanel.RATIO -> {
-                                                val ratioLabel = if (ratio == CollageRatio.WALLPAPER) {
-                                                    val factor = (minOf(draft.ratio, 1 / draft.ratio) * 20).roundToInt().coerceAtLeast(1)
-                                                    if (landscape) "20:$factor" else "$factor:20"
-                                                } else ratio.label(landscape)
-                                                Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        ratioLabel,
-                                                        Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)).padding(horizontal = 3.dp),
-                                                        style = MaterialTheme.typography.labelSmall
-                                                    )
-                                                }
+                    if (selected != null) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { replace.launch(imageRequest) }, enabled = !busy) { Text("Replace") }
+                            TextButton(onClick = {
+                                draft = draft.copy(photos = draft.photos.filterNot { it.id == selected }, rowCuts = emptyMap())
+                                selected = draft.photos.firstOrNull()?.id
+                                swapping = false
+                            }, enabled = !busy) { Text("Remove") }
+                            TextButton(onClick = { swapping = !swapping }, enabled = !busy && draft.photos.size > 1) {
+                                Text(if (swapping) "Tap another photo to swap" else "Swap")
+                            }
+                            if (draft.layout == CollageLayout.FREEFORM) {
+                                FilterChip(crop, { crop = !crop }, label = { Text("Adjust crop") }, enabled = !busy)
+                            }
+                        }
+                    }
+                    if (photoUris.any { previewPhotos.containsKey(it) && previewPhotos[it] == null }) {
+                        Text("A photo is unavailable. Replace or remove it.", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
+                    }
+                    if (panel != null) {
+                        Column(Modifier.fillMaxWidth().heightIn(max = panelHeight).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                            when (panel) {
+                                CollagePanel.LAYOUT -> CollageChoices {
+                                    CollageLayout.entries.forEach { template ->
+                                        FilterChip(draft.layout == template, {
+                                            draft = draft.copy(layout = template, rowCuts = emptyMap())
+                                            crop = false
+                                        }, label = { Text(template.label) }, enabled = !busy)
+                                    }
+                                }
+                                CollagePanel.BACKGROUND -> {
+                                    CollageChoices {
+                                        FilterChip(draft.background == CollageBackground.SOLID, { colorTarget = CollagePanel.BACKGROUND }, label = { Text("Solid colour") }, enabled = !busy)
+                                        FilterChip(draft.background == CollageBackground.IMAGE, { backgroundImage.launch(imageRequest) }, label = { Text("Custom image") }, enabled = !busy)
+                                        FilterChip(draft.background == CollageBackground.BLUR, {
+                                            val source = draft.photos.firstOrNull { it.id == selected }?.uri
+                                            draft = draft.copy(background = CollageBackground.BLUR, backgroundUri = source)
+                                        }, label = { Text("Blur photo") }, enabled = !busy && draft.photos.isNotEmpty())
+                                        FilterChip(draft.background == CollageBackground.NONE, {
+                                            draft = draft.copy(background = CollageBackground.NONE, backgroundUri = null)
+                                        }, label = { Text("No background") }, enabled = !busy)
+                                    }
+                                    if (draft.background == CollageBackground.BLUR) {
+                                        CollageSlider("Blur strength", draft.blur, 1f, !busy) { draft = draft.copy(blur = it) }
+                                    }
+                                }
+                                CollagePanel.BORDER -> {
+                                    CollageChoices {
+                                        TextButton(onClick = { colorTarget = CollagePanel.BORDER }, enabled = !busy) { Text("Border colour") }
+                                        TextButton(onClick = { draft = draft.copy(borderColor = android.graphics.Color.TRANSPARENT) }, enabled = !busy) { Text("Clear colour") }
+                                    }
+                                    CollageSlider("Corner radius", draft.radius, .15f, !busy) { draft = draft.copy(radius = it) }
+                                    CollageSlider("Spacing", draft.spacing, .12f, !busy) { draft = draft.copy(spacing = it) }
+                                    CollageSlider("Outer margins", draft.margin, .16f, !busy) { draft = draft.copy(margin = it) }
+                                }
+                                CollagePanel.RATIO -> {
+                                    CollageChoices {
+                                        FilterChip(!landscape, { updateRatio(ratio, false) }, label = { Text("Portrait") }, enabled = !busy)
+                                        FilterChip(landscape, { updateRatio(ratio, true) }, label = { Text("Landscape") }, enabled = !busy)
+                                    }
+                                    CollageChoices {
+                                        CollageRatio.entries.forEach { option ->
+                                            FilterChip(ratio == option, { updateRatio(option, landscape) }, label = { Text(option.label(landscape)) }, enabled = !busy)
+                                        }
+                                    }
+                                }
+                                null -> Unit
+                            }
+                        }
+                    }
+                }
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+                        CollagePanel.entries.forEach { option ->
+                            val active = panel == option
+                            TextButton(
+                                onClick = { panel = if (active) null else option },
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 5.dp),
+                                colors = ButtonDefaults.textButtonColors(
+                                    containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    when (option) {
+                                        CollagePanel.LAYOUT -> Icon(Icons.Outlined.GridView, null)
+                                        CollagePanel.BACKGROUND -> Icon(Icons.Outlined.Wallpaper, null)
+                                        CollagePanel.BORDER -> Icon(Icons.Outlined.BorderAll, null)
+                                        CollagePanel.RATIO -> {
+                                            val ratioLabel = if (ratio == CollageRatio.WALLPAPER) {
+                                                val factor = (minOf(draft.ratio, 1 / draft.ratio) * 20).roundToInt().coerceAtLeast(1)
+                                                if (landscape) "20:$factor" else "$factor:20"
+                                            } else ratio.label(landscape)
+                                            Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    ratioLabel,
+                                                    Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)).padding(horizontal = 3.dp),
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         }
-                                        Text(option.label, style = MaterialTheme.typography.labelSmall)
                                     }
+                                    Text(option.label, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -388,14 +382,6 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                 }
             }
         }
-    }
-    if (asDialog) {
-        Dialog(
-            onDismissRequest = ::requestBack,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)
-        ) { editor() }
-    } else {
-        editor()
     }
     colorTarget?.let { target ->
         val initialColor = if (target == CollagePanel.BACKGROUND) draft.backgroundColor else draft.borderColor
