@@ -178,25 +178,7 @@ fun ScreenHeader(
     onBack: (() -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(
-            start = if (onBack == null) 20.dp else 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp
-        ),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        trailing()
-    }
+    TabHeader(title, subtitle.orEmpty(), onBack = onBack, trailing = trailing)
 }
 
 @Composable
@@ -227,7 +209,8 @@ fun Thumb(
     selected: Boolean,
     favorite: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    badge: String? = null
 ) {
     val ctx = LocalContext.current
     val request = remember(item.uri) { ImageRequest.Builder(ctx).data(item.uri).size(320).build() }
@@ -253,6 +236,11 @@ fun Thumb(
                 Text(formatDuration(item.durationMs), color = Color.White, fontSize = 11.sp)
             }
         }
+        if (badge != null) Text(
+            badge, color = Color.White, fontSize = 10.sp, maxLines = 1,
+            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                .background(Color(0xAA000000), RoundedCornerShape(6.dp)).padding(horizontal = 4.dp, vertical = 2.dp)
+        )
         if (favorite) {
             Icon(
                 Icons.Filled.Favorite, null, tint = Color.White,
@@ -286,7 +274,8 @@ fun MediaGrid(
     cover: MediaItem? = null,
     groupByDate: Boolean = true,
     onDragSelect: ((MediaItem) -> Unit)? = null,
-    header: (@Composable () -> Unit)? = null
+    header: (@Composable () -> Unit)? = null,
+    badge: (MediaItem) -> String? = { null }
 ) {
     var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
     val groups = remember(items,groupByDate) { if(groupByDate) items.groupBy { dayOf(it.dateMs) } else mapOf(java.time.LocalDate.now() to items) }
@@ -333,7 +322,8 @@ fun MediaGrid(
                     selected = m.id in selected,
                     favorite = m.id in favs,
                     onClick = { onClick(m) },
-                    onLongClick = { onLongClick(m) }
+                    onLongClick = { onLongClick(m) },
+                    badge = badge(m)
                 )
             }
         }

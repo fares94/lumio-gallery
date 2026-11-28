@@ -11,8 +11,9 @@ android {
         applicationId = "com.lumio.gallery"
         minSdk = 30
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.6.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         create("permanent") {
@@ -24,7 +25,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            providers.gradleProperty("testAbi").orNull?.let { abi -> ndk { abiFilters += abi } }
+        }
         release {
+            ndk { abiFilters += "arm64-v8a" }
             signingConfig = signingConfigs.getByName("permanent")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -55,13 +60,16 @@ dependencies {
     implementation("io.coil-kt:coil-video:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
-    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.media3:media3-transformer:1.4.1")
     implementation("androidx.media3:media3-effect:1.4.1")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.09.03"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.biometric:biometric:1.1.0")
 }

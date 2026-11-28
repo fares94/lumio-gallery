@@ -1,0 +1,130 @@
+package com.lumio.gallery
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lumio.gallery.data.MediaItem
+import com.lumio.gallery.data.OfflineSearchIndex
+import com.lumio.gallery.data.PrivateVault
+import com.lumio.gallery.data.VaultAccess
+import com.lumio.gallery.data.VaultInput
+import com.lumio.gallery.data.VaultOutput
+import com.lumio.gallery.data.aesKey
+import com.lumio.gallery.data.encryptCipher
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
+import org.junit.Assert.*
+import org.junit.Test
+
+class LocalStorageTest {
+    private val target = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private fun isolated(name: String): Context = object : ContextWrapper(target) {
+        override fun getApplicationContext(): Context = this
+        override fun getNoBackupFilesDir(): File = File(baseContext.noBackupFilesDir, name).apply { mkdirs() }
+        override fun getDatabasePath(name: String): File = File(noBackupFilesDir, name)
+        override fun getSharedPreferences(name: String, mode: Int) =
+            baseContext.getSharedPreferences("${noBackupFilesDir.name}_$name", mode)
+        override fun deleteSharedPreferences(name: String) =
+            baseContext.deleteSharedPreferences("${noBackupFilesDir.name}_$name")
+    }
+
+    @Test fun migratesThousandsOfRecordsAndRetainsPeopleAssignments() {
+        val context = isolated("test-index")
+        val items = (1L..4000L).map {
+            MediaItem(it, Uri.parse("content://media/external/images/media/$it"), "$it.jpg", 10L, false,
+                "image/jpeg", 1L, "Camera", 0, 100L, 30, 40, 20L)
+        }
+        val file = context.getDatabasePath("lumio_search.db")
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { database ->
+            database.execSQL("CREATE TABLE records(k TEXT PRIMARY KEY, uri TEXT NOT NULL, words TEXT NOT NULL, hash INTEGER, exact TEXT NOT NULL, smart INTEGER NOT NULL)")
+            database.execSQL("CREATE INDEX uri_idx ON records(uri)")
+            database.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+            database.execSQL("CREATE TABLE faces(id INTEGER PRIMARY KEY, media_key TEXT NOT NULL, person INTEGER NOT NULL, left_edge REAL, top_edge REAL, right_edge REAL, bottom_edge REAL, embedding BLOB NOT NULL, FOREIGN KEY(media_key) REFERENCES records(k) ON DELETE CASCADE ON UPDATE CASCADE, FOREIGN KEY(person) REFERENCES people(id))")
+            database.beginTransaction()
+            try {
+                database.execSQL("INSERT INTO people VALUES (40, 'Fixture name')")
+                for (item in items) {
+                    val k = "v3:${item.uri}:${item.dateMs}:${item.size}:${item.modifiedSeconds}"
+                    database.execSQL("INSERT INTO records VALUES (?, ?, 'fixture OCR text', 123, 'digest', 1)", arrayOf(k, item.uri.toString()))
+                    if (item.id <= 600) database.execSQL(
+                        "INSERT INTO faces VALUES (?, ?, 40, 0.1, 0.2, 0.8, 0.9, ?)",
+                        arrayOf(item.id, k, ByteArray(512))
+                    )
+                }
+                database.version = 2
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+        }
+        val start = android.os.SystemClock.elapsedRealtime()
+        OfflineSearchIndex(context).useIndex { index ->
+            val records = index.snapshot(items)
+            assertEquals(4000, records.size)
+            assertTrue(records.values.all { it.text.isEmpty() && it.hash == 123L && it.exactHash == records[1L]!!.exactHash })
+            val person = index.people(items).single()
+            assertEquals(40L, person.id)
+            assertEquals("Fixture name", person.name)
+            assertEquals(600, person.faces.size)
+            assertEquals(4000, index.pending(items).size)
+        }
+        val dbBytes = file.readBytes().decodeToString()
+        assertFalse(dbBytes.contains("fixture OCR text"))
+        assertFalse(dbBytes.contains("Fixture name"))
+        assertFalse(dbBytes.contains("content://media/external"))
+        println("4000-record encrypted index migration and read: ${android.os.SystemClock.elapsedRealtime() - start} ms")
+    }
+
+    @Test fun migratesLegacyVaultAndPersistsPinChange() {
+        val context = isolated("test-vault")
+        val dir = File(context.noBackupFilesDir, "private_vault").apply { mkdirs() }
+        val meta = ByteArrayOutputStream().also {
+            DataOutputStream(it).use { output -> output.writeUTF("fixture.jpg"); output.writeUTF("image/jpeg") }
+        }.toByteArray()
+        val key = checkNotNull(aesKey("lumio_private_v1"))
+        for ((name, bytes) in listOf("test.meta" to meta, "test.data" to ByteArray(128_000) { 50 })) {
+            val cipher = encryptCipher(key)
+            File(dir, name).writeBytes(byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + cipher.doFinal(bytes))
+        }
+        val access = VaultAccess(context)
+        access.unlock("72619483", create = true).use { vault ->
+            assertEquals(0, vault.migrateLegacy())
+            assertEquals("fixture.jpg", vault.list().single().name)
+        }
+        access.change("72619483", "51842071")
+        assertTrue(runCatching { access.unlock("72619483", create = false) }.isFailure)
+        assertPersistentVault()
+    }
+
+    @Test fun assertPersistentVault() {
+        val context = isolated("test-vault")
+        if (!PrivateVault.hasCurrentEntries(context) && InstrumentationRegistry.getArguments().getString("verifyReboot") != "yes") return
+        VaultAccess(context).unlock("51842071", create = false).use { vault ->
+            assertEquals("fixture.jpg", vault.list().single().name)
+            assertFalse(PrivateVault.hasLegacyEntries(context))
+        }
+    }
+
+    @Test fun vaultRejectsTruncatedCiphertext() {
+        val secret = SecretKeySpec(ByteArray(32) { 1 }, "AES")
+        val output = ByteArrayOutputStream()
+        VaultOutput(output, secret, "test.data").use { it.write(ByteArray(150_000) { 13 }) }
+        val complete = output.toByteArray()
+        assertEquals(150_000, VaultInput(DataInputStream(ByteArrayInputStream(complete)), secret, "test.data").use { it.readBytes().size })
+        assertTrue(runCatching {
+            VaultInput(DataInputStream(ByteArrayInputStream(complete.copyOf(complete.size - 5))), secret, "test.data")
+                .use { it.readBytes() }
+        }.isFailure)
+    }
+
+    private inline fun OfflineSearchIndex.useIndex(body: (OfflineSearchIndex) -> Unit) {
+        try { body(this) } finally { close() }
+    }
+}

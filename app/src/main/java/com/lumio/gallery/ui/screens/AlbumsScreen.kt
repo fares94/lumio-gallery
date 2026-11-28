@@ -62,7 +62,7 @@ import coil.request.ImageRequest
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
-import com.lumio.gallery.ui.ScreenHeader
+import com.lumio.gallery.ui.TabHeader
 import com.lumio.gallery.ui.pinchColumns
 import com.lumio.gallery.ui.scopeItems
 
@@ -127,7 +127,6 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     val chosenEssentials by vm.essentialAlbums.collectAsState()
     val records by vm.searchRecords.collectAsState()
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     var create by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
     var sortBy by rememberSaveable { mutableStateOf("") }
@@ -160,24 +159,20 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     val aspect = if (cols == 1) 1.8f else 0.8f
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader(title = if (selecting) "${selected.size} selected" else "Albums", subtitle = "${essentials.size + others.size} albums") {
-            if (selecting) {
+        val albumCount = "${essentials.size + others.size} albums"
+        if (selecting) {
+            TabHeader("${selected.size} selected", albumCount, trailing = {
                 TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("Cancel") }
                 TextButton(enabled = selected.isNotEmpty(), onClick = { name = ""; dialog = "group"; selecting = false }) { Text("Group") }
-            } else {
-                IconButton(onClick = { create = true }) { Icon(Icons.Outlined.Add, "Create album") }
-                IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") }
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Album options") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Delete duplicates") }, onClick = { menu = false; onOpen("duplicates") })
-                        DropdownMenuItem(text = { Text("Hide albums") }, onClick = { menu = false; selected = hidden; dialog = "hide" })
-                        DropdownMenuItem(text = { Text("Pin albums") }, onClick = { menu = false; selected = essentialIds; dialog = "essential" })
-                        DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; selecting = true; selected = emptySet(); expanded = true })
-                        DropdownMenuItem(text = { Text("Sort") }, onClick = { menu = false; dialog = "sort" })
-                    }
-                }
-            }
+            })
+        } else {
+            TabHeader("Albums", albumCount, onSearch, onAdd = { create = true }, menu = { dismiss ->
+                DropdownMenuItem(text = { Text("Delete duplicates") }, onClick = { dismiss(); onOpen("duplicates") })
+                DropdownMenuItem(text = { Text("Hide albums") }, onClick = { dismiss(); selected = hidden; dialog = "hide" })
+                DropdownMenuItem(text = { Text("Pin albums") }, onClick = { dismiss(); selected = essentialIds; dialog = "essential" })
+                DropdownMenuItem(text = { Text("Select") }, onClick = { dismiss(); selecting = true; selected = emptySet(); expanded = true })
+                DropdownMenuItem(text = { Text("Sort") }, onClick = { dismiss(); dialog = "sort" })
+            })
         }
         if (all.isEmpty()) {
             EmptyState("No photos found")
@@ -267,7 +262,7 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
             }.filter { it.count > 0 } + AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader(title = "Collections") { IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") } }
+        TabHeader("Collections", "${entries.size} collections", onSearch)
         if (entries.isEmpty()) {
             EmptyState("No collections yet")
         } else {
@@ -294,7 +289,7 @@ fun GroupScreen(vm: GalleryViewModel, id: String, onBack: () -> Unit, onOpen: (S
     val albums by vm.localAlbums.collectAsState()
     val group = albums.firstOrNull { it.id == id }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader(group?.name ?: "Group", onBack = onBack)
+        TabHeader(group?.name ?: "Group", "", onBack = onBack)
         LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(group?.members?.toList().orEmpty()) { member ->
                 val list = vm.albumItems(member, items, favs, records, albums)

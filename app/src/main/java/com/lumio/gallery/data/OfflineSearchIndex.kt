@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.security.MessageDigest
 import org.json.JSONObject
+import android.util.Base64
+import java.io.File
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -30,7 +33,7 @@ object IndexUpdates {
     fun changed() = revision.update { it + 1 }
 }
 
-private class IndexDb(context: Context) : SQLiteOpenHelper(context, "lumio_search.db", null, 2) {
+private class IndexDb(context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 3) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
@@ -47,20 +50,50 @@ private class IndexDb(context: Context) : SQLiteOpenHelper(context, "lumio_searc
             db.execSQL("ALTER TABLE records ADD COLUMN smart INTEGER NOT NULL DEFAULT 0")
             createPeopleTables(db)
         }
+        if (oldVersion < 3) migrateEncryptedIndex(db, encryption)
     }
 }
 
 class OfflineSearchIndex(private val context: Context) {
-    private val prefs = context.getSharedPreferences("offline_search_v1", Context.MODE_PRIVATE)
-    private val db = IndexDb(context.applicationContext)
-    private fun key(item: MediaItem) = "v3:${item.uri}:${item.dateMs}:${item.size}:${item.modifiedSeconds}"
+    private val encryption by lazy { IndexEncryption(context) }
+    private val db by lazy { IndexDb(context.applicationContext, encryption) }
+    private val peopleMatcher by lazy { PeopleMatcher(encryption) }
+    private val prefs by lazy {
+        val old = context.getSharedPreferences("offline_search_v1", Context.MODE_PRIVATE)
+        val secured = context.getSharedPreferences("lumio_legacy_index", Context.MODE_PRIVATE)
+        synchronized(IndexUpdates) {
+            if (old.all.isNotEmpty()) {
+                val edit = secured.edit()
+                for ((key, value) in old.all) {
+                    val record = runCatching { JSONObject(value as String) }.getOrNull() ?: continue
+                    if (!record.has("hash")) continue
+                    edit.putString(encryption.lookup("legacy", key), Base64.encodeToString(
+                        encryption.encode("hash", encodeLong(record.optLong("hash"))), Base64.NO_WRAP
+                    ))
+                }
+                if (edit.commit()) context.deleteSharedPreferences("offline_search_v1")
+            }
+            File(context.noBackupFilesDir, "ocr_v1").takeIf(File::exists)?.deleteRecursively()
+        }
+        secured
+    }
+
+    private fun key(item: MediaItem) = encryption.lookup("item", "v3:${item.uri}:${item.dateMs}:${item.size}:${item.modifiedSeconds}")
+    private fun uriKey(item: MediaItem) = encryption.lookup("uri", item.uri.toString())
+
+    private fun readRecord(c: android.database.Cursor, offset: Int): SearchRecord {
+        val words = c.getBlob(offset)
+        val hash = if (c.isNull(offset + 1)) null else ByteBuffer.wrap(encryption.decode("hash", c.getBlob(offset + 1))).long
+        return SearchRecord(if (words.isEmpty()) "" else encryption.decode("words", words).decodeToString(), hash, c.getString(offset + 2))
+    }
 
     fun snapshot(items: List<MediaItem>): Map<Long, SearchRecord> {
+        prefs
         val byKey = items.associateBy(::key)
         val result = HashMap<Long, SearchRecord>()
         db.readableDatabase.query("records", arrayOf("k", "words", "hash", "exact"), null, null, null, null, null).use { c ->
             while (c.moveToNext()) byKey[c.getString(0)]?.let {
-                result[it.id] = SearchRecord(c.getString(1), if (c.isNull(2)) null else c.getLong(2), c.getString(3))
+                result[it.id] = readRecord(c, 1)
             }
         }
         for (item in items) if (item.id !in result) legacy(item)?.let { result[item.id] = it }
@@ -75,20 +108,18 @@ class OfflineSearchIndex(private val context: Context) {
         return items.filter { key(it) !in finished }
     }
 
-    private fun legacy(item: MediaItem): SearchRecord? = runCatching {
-        prefs.getString("${item.uri}:${item.dateMs}:${item.size}", null)?.let { raw ->
-            JSONObject(raw).let { SearchRecord(it.optString("text"), if (it.has("hash")) it.getLong("hash") else null) }
-        }
-    }.getOrNull()
+    private fun legacy(item: MediaItem): SearchRecord? = prefs.getString(
+        encryption.lookup("legacy", "${item.uri}:${item.dateMs}:${item.size}"), null
+    )?.let { SearchRecord(hash = ByteBuffer.wrap(encryption.decode("hash", Base64.decode(it, Base64.NO_WRAP))).long) }
 
-    private fun cached(item: MediaItem): SearchRecord? = db.readableDatabase.query(
-        "records", arrayOf("words", "hash", "exact"), "k=?", arrayOf(key(item)), null, null, null
-    ).use { c ->
-        if (c.moveToFirst()) SearchRecord(c.getString(0), if (c.isNull(1)) null else c.getLong(1), c.getString(2)) else null
-    }
+    private fun cached(item: MediaItem): Pair<SearchRecord, Int>? = db.readableDatabase.query(
+        "records", arrayOf("words", "hash", "exact", "smart"), "k=?", arrayOf(key(item)), null, null, null
+    ).use { c -> if (c.moveToFirst()) readRecord(c, 0) to c.getInt(3) else null }
 
     internal suspend fun index(item: MediaItem, models: SmartModels) {
-        val old = cached(item) ?: legacy(item)
+        val cached = cached(item)
+        val old = cached?.first ?: legacy(item)
+        val rebuildVisualOnly = cached?.second == 2
         suspend fun checkCharging() { currentCoroutineContext().ensureActive(); if(!isCharging(context)) throw CancellationException("Charging stopped") }
         checkCharging()
         val words = mutableListOf(old?.text.orEmpty())
@@ -106,10 +137,10 @@ class OfflineSearchIndex(private val context: Context) {
                         val read = stream.read(bytes); if (read < 0) break
                         digest.update(bytes, 0, read)
                     }
-                    exact = digest.digest().joinToString("") { "%02x".format(it) }
+                    exact = encryption.lookup("exact", digest.digest().joinToString("") { "%02x".format(it) })
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-            if (old == null) try {
+            if (cached == null || rebuildVisualOnly) try {
                 val uri = try { MediaStore.setRequireOriginal(item.uri) } catch (_: Exception) { item.uri }
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     val exif = ExifInterface(input)
@@ -124,15 +155,15 @@ class OfflineSearchIndex(private val context: Context) {
             } catch (_: Exception) { /* location unavailable */ }
             checkCharging()
             val currentKey = key(item)
-            val previous = if (exact.isEmpty()) null else db.readableDatabase.rawQuery(
-                "SELECT k FROM records WHERE uri=? AND exact=? AND smart=1 AND k!=? LIMIT 1",
-                arrayOf(item.uri.toString(), exact, currentKey)
-            ).use { if (it.moveToFirst()) it.getString(0) else null }
+            val previous = if (exact.isEmpty() || cached != null) null else db.readableDatabase.rawQuery(
+                "SELECT k, smart FROM records WHERE uri=? AND exact=? AND smart IN (1, 2) AND k!=? LIMIT 1",
+                arrayOf(uriKey(item), exact, currentKey)
+            ).use { if (it.moveToFirst()) it.getString(0) to it.getInt(1) else null }
             if (previous != null) {
                 checkCharging()
                 if (stillAvailable(item)) {
-                    db.writableDatabase.update("records", ContentValues().apply { put("k", currentKey) }, "k=?", arrayOf(previous))
-                    IndexUpdates.changed()
+                    db.writableDatabase.update("records", ContentValues().apply { put("k", currentKey) }, "k=?", arrayOf(previous.first))
+                    if (previous.second == 2) index(item, models) else IndexUpdates.changed()
                 }
                 return
             }
@@ -141,13 +172,12 @@ class OfflineSearchIndex(private val context: Context) {
                 try {
                     if (hash == null) hash = visualHash(bitmap)
                     checkCharging()
-                    words.add(models.classify(bitmap))
+                    if (!rebuildVisualOnly) faces = models.faces(bitmap)
+                    val portrait = if (!rebuildVisualOnly) faces.isNotEmpty() else db.readableDatabase.rawQuery(
+                        "SELECT 1 FROM faces WHERE media_key=? LIMIT 1", arrayOf(currentKey)
+                    ).use { it.moveToFirst() }
                     checkCharging()
-                    faces = models.faces(bitmap)
-                    checkCharging()
-                    val text = models.recognize(bitmap)
-                    words.add(documentTerms(text))
-                    words.add(text)
+                    words.add(models.classify(bitmap, portrait))
                 } finally {
                     bitmap.recycle()
                 }
@@ -159,17 +189,20 @@ class OfflineSearchIndex(private val context: Context) {
         val database = db.writableDatabase
         database.beginTransaction()
         try {
-            database.insertWithOnConflict("records", null, ContentValues().apply {
+            val values = ContentValues().apply {
                 put("k", k)
-                put("uri", item.uri.toString())
-                put("words", words.filter { it.isNotBlank() }.joinToString(" "))
-                hash?.let { put("hash", it) }
+                put("uri", uriKey(item))
+                put("words", encryption.encode("words", words.filter { it.isNotBlank() }.joinToString(" ").toByteArray()))
+                hash?.let { put("hash", encryption.encode("hash", encodeLong(it))) }
                 put("exact", exact)
                 put("smart", 1)
-            }, SQLiteDatabase.CONFLICT_REPLACE)
-            addFaces(database, k, faces)
-            if (exact.isNotEmpty()) database.delete("records", "uri=? AND k!=?", arrayOf(item.uri.toString(), k))
-            deleteEmptyPeople(database)
+            }
+            if (database.update("records", values, "k=?", arrayOf(k)) == 0) database.insertOrThrow("records", null, values)
+            peopleMatcher.addFaces(database, k, faces)
+            if (exact.isNotEmpty() && database.delete("records", "uri=? AND k!=?", arrayOf(uriKey(item), k)) > 0) {
+                deleteEmptyPeople(database)
+                faceEdits.incrementAndGet()
+            }
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()
@@ -188,20 +221,21 @@ class OfflineSearchIndex(private val context: Context) {
         val byKey = items.associateBy(::key)
         val faces = linkedMapOf<Long, Pair<String, MutableList<PersonFace>>>()
         db.readableDatabase.rawQuery("""
-            SELECT p.id, p.name, f.id, f.media_key, f.left_edge, f.top_edge, f.right_edge, f.bottom_edge
+            SELECT p.id, p.name, f.id, f.media_key, f.embedding
             FROM people p JOIN faces f ON p.id=f.person ORDER BY f.id DESC
         """.trimIndent(), null).use { rows ->
             while (rows.moveToNext()) {
                 val item = byKey[rows.getString(3)] ?: continue
-                val bounds = RectF(rows.getFloat(4), rows.getFloat(5), rows.getFloat(6), rows.getFloat(7))
-                faces.getOrPut(rows.getLong(0)) { rows.getString(1) to mutableListOf() }.second.add(PersonFace(rows.getLong(2), item, bounds))
+                val data = ByteBuffer.wrap(encryption.decode("face", rows.getBlob(4)))
+                val bounds = RectF(data.float, data.float, data.float, data.float)
+                faces.getOrPut(rows.getLong(0)) { encryption.decode("person", rows.getBlob(1)).decodeToString() to mutableListOf() }.second.add(PersonFace(rows.getLong(2), item, bounds))
             }
         }
         return faces.map { (id, value) -> Person(id, value.first, value.second) }.sortedByDescending { it.faces.size }
     }
 
     fun namePerson(id: Long, name: String) {
-        db.writableDatabase.update("people", ContentValues().apply { put("name", name.trim().take(100)) }, "id=?", arrayOf(id.toString()))
+        db.writableDatabase.update("people", ContentValues().apply { put("name", encryption.encode("person", name.trim().take(100).toByteArray())) }, "id=?", arrayOf(id.toString()))
         IndexUpdates.changed()
     }
 
@@ -210,11 +244,12 @@ class OfflineSearchIndex(private val context: Context) {
         val database = db.writableDatabase
         database.beginTransaction()
         try {
-            val person = to ?: newPerson(database)
+            val person = to ?: newPerson(database, encryption)
             val where = if (face == null) "person=?" else "person=? AND id=?"
             val args = if (face == null) arrayOf(from.toString()) else arrayOf(from.toString(), face.toString())
             database.update("faces", ContentValues().apply { put("person", person) }, where, args)
             deleteEmptyPeople(database)
+            faceEdits.incrementAndGet()
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()
@@ -236,10 +271,11 @@ class OfflineSearchIndex(private val context: Context) {
         database.beginTransaction()
         try {
             for (item in items) {
-                database.delete("records", "uri=?", arrayOf(item.uri.toString()))
-                prefs.all.keys.filter { it.startsWith("${item.uri}:") }.forEach { edit.remove(it) }
+                database.delete("records", "uri=?", arrayOf(uriKey(item)))
+                edit.remove(encryption.lookup("legacy", "${item.uri}:${item.dateMs}:${item.size}"))
             }
             deleteEmptyPeople(database)
+            faceEdits.incrementAndGet()
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()

@@ -10,6 +10,7 @@ import androidx.work.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -26,28 +27,37 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (!isCharging(applicationContext)) return@withLock Result.retry()
             val index = OfflineSearchIndex(applicationContext)
             try {
-                val items = MediaRepository(applicationContext).load(false)
-                val pending = index.pending(items)
-                if (pending.isEmpty()) return@withLock Result.success()
+                val repository = MediaRepository(applicationContext)
+                val checkpoint = applicationContext.getSharedPreferences("lumio_index_generation_v3", Context.MODE_PRIVATE)
+                val generation = repository.generation().toSortedMap().toString() + ":" + checkpoint.getLong("revision", 0)
+                if (checkpoint.getString("completed", null) == generation) return@withLock Result.success()
+                val pending = queue.takeIf { queuedGeneration == generation } ?: ArrayDeque(
+                    index.pending(repository.load(false))
+                ).also { queue = it; queuedGeneration = generation }
                 val power = applicationContext.getSystemService(PowerManager::class.java)
                 val start = SystemClock.elapsedRealtime()
-                SmartModels(applicationContext).use { models ->
-                    for (item in pending) {
+                if (pending.isNotEmpty()) SmartModels(applicationContext).use { models ->
+                    repeat(minOf(pending.size, 64)) {
                         ensureActive()
                         if (!isCharging(applicationContext) || (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE ||
                             SystemClock.elapsedRealtime() - start >= TimeUnit.MINUTES.toMillis(7)
                         ) return@withLock Result.retry()
-                        index.index(item, models)
+                        index.index(pending.first(), models)
+                        pending.removeFirst()
+                        yield()
                     }
                 }
+                if (pending.isNotEmpty()) return@withLock Result.retry()
+                checkpoint.edit().putString("completed", generation).apply()
+                queue = ArrayDeque()
+                queuedGeneration = null
                 Result.success()
             } catch (_: SecurityException) {
                 Result.success()
             } catch (_: CancellationException) {
                 ensureActive()
                 Result.retry()
-            } catch (e: Exception) {
-                android.util.Log.w("LumioIndex", "Indexing paused after a local processing error", e)
+            } catch (_: Exception) {
                 Result.retry()
             } finally {
                 index.close()
@@ -57,13 +67,23 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     companion object {
         private val lock = Mutex()
+        private var queuedGeneration: String? = null
+        private var queue = ArrayDeque<MediaItem>()
+
+        @Synchronized
+        fun invalidate(context: Context) {
+            val prefs = context.getSharedPreferences("lumio_index_generation_v3", Context.MODE_PRIVATE)
+            prefs.edit().putLong("revision", prefs.getLong("revision", 0) + 1).apply()
+        }
         fun schedule(context: Context) {
             val manager = WorkManager.getInstance(context)
             val constraints = Constraints.Builder().setRequiresCharging(true).build()
             manager.enqueueUniqueWork("lumio-index-now", ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(constraints).build())
+                OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS).build())
             manager.enqueueUniquePeriodicWork("lumio-index-periodic", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<IndexWorker>(1, TimeUnit.HOURS).setConstraints(constraints).build())
+                PeriodicWorkRequestBuilder<IndexWorker>(1, TimeUnit.HOURS).setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS).build())
         }
     }
 }

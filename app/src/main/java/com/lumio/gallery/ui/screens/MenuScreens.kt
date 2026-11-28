@@ -97,7 +97,7 @@ fun MenuScreen(onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Un
         Spacer(Modifier.height(92.dp))
         val context = LocalContext.current
         if(settings)AlertDialog(onDismissRequest={settings=false},title={Text("Appearance")},text={Column{
-        listOf("dark" to "Dark", "system" to "Follow system", "light" to "Light").forEach { (key,label) ->
+        listOf("dark" to "Dark", "system" to "Follow system", "light" to "Light").sortedWith(compareBy(java.text.Collator.getInstance(LocalConfiguration.current.locales[0])) { it.second }).forEach { (key,label) ->
             ListItem(headlineContent = { Text(label) }, leadingContent = { androidx.compose.material3.RadioButton(selected = com.lumio.gallery.ui.theme.Appearance.mode == key, onClick = { com.lumio.gallery.ui.theme.Appearance.set(context,key) }) }, modifier = Modifier.clickable { com.lumio.gallery.ui.theme.Appearance.set(context,key) })
         }
         }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}})
@@ -146,6 +146,7 @@ fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () 
 fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     val trash by vm.trash.collectAsState()
     val expired by vm.expiredTrash.collectAsState()
+    val days by vm.trashDays.collectAsState()
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var confirmDelete by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
@@ -166,7 +167,8 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                 MediaGrid(
                     items = trash, favs = emptySet(), prefsKey = "trash", vm = vm,
                     selecting = true, selected = selected,
-                    onClick = { toggle(it) }, onLongClick = { toggle(it) }
+                    onClick = { toggle(it) }, onLongClick = { toggle(it) },
+                    badge = { item -> days[item.id]?.let { if (it == 0) "Expired" else "${it}d left" } }
                 )
             }
         }

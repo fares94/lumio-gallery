@@ -97,19 +97,29 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun setLocalDate(item: MediaItem, date: Long) {
         getApplication<Application>().getSharedPreferences("lumio_media_dates", 0)
             .edit().putLong(item.uri.toString(), date).apply()
+        IndexWorker.invalidate(getApplication<Application>())
         pendingIds.add(item.id)
         queueRefresh()
     }
 
-    private val tagPrefs=app.getSharedPreferences("lumio_tags",0)
-    fun tags(item:MediaItem):String=tagPrefs.getString(item.uri.toString(),"").orEmpty()
-    fun setTags(item:MediaItem,tags:String){tagPrefs.edit().putString(item.uri.toString(),tags.trim()).apply();viewModelScope.launch(Dispatchers.IO){loadSearchCache(_items.value)}}
+    private val tagStore by lazy { com.lumio.gallery.data.IndexTags(getApplication<Application>()) }
+    private val tagValues = MutableStateFlow<Map<Long, String>>(emptyMap())
+
+    fun tags(item: MediaItem): String = tagValues.value[item.id].orEmpty()
+    fun setTags(item: MediaItem, tags: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            tagStore.set(item, tags.trim())
+            loadSearchCache(_items.value)
+        }
+    }
     private val _people = MutableStateFlow<List<Person>>(emptyList())
     val people = _people.asStateFlow()
 
     private fun loadSearchCache(items: List<MediaItem>) {
-        val records = searchIndex.snapshot(items)
-        val people = searchIndex.people(items)
+        val records = try { searchIndex.snapshot(items) } catch (_: Exception) { return }
+        val tags = try { tagStore.snapshot(items) } catch (_: Exception) { emptyMap() }
+        tagValues.value = tags
+        val people = try { searchIndex.people(items) } catch (_: Exception) { return }
         val names = mutableMapOf<Long, MutableSet<String>>()
         for (person in people) if (person.name.isNotBlank()) {
             for (face in person.faces) names.getOrPut(face.item.id) { mutableSetOf() }.add(person.name)
@@ -118,7 +128,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         _indexProgress.value = items.size - searchIndex.pending(items).size
         _searchRecords.value = items.mapNotNull { item ->
             val record = records[item.id]
-            val extra = (listOf(tags(item)) + names[item.id].orEmpty()).filter { it.isNotBlank() }
+            val extra = (listOf(tags[item.id].orEmpty()) + names[item.id].orEmpty()).filter { it.isNotBlank() }
             if (record == null && extra.isEmpty()) null else item.id to (record ?: SearchRecord()).copy(
                 text = (listOf(record?.text.orEmpty()) + extra).joinToString(" ").trim()
             )
@@ -142,6 +152,21 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     val trash: StateFlow<List<MediaItem>> = _trash.asStateFlow()
     private val _expiredTrash=MutableStateFlow<List<MediaItem>>(emptyList())
     val expiredTrash=_expiredTrash.asStateFlow()
+    private val _trashDays = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    val trashDays = _trashDays.asStateFlow()
+
+    fun recordTrash(items: List<MediaItem>) {
+        val now = System.currentTimeMillis()
+        val ids = items.map { it.id }.toSet()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val trashed = repo.load(true, ids)
+                com.lumio.gallery.data.TrashRetention.record(getApplication<Application>(), trashed, now)
+            }
+            pendingIds.addAll(ids)
+            queueRefresh()
+        }
+    }
 
     private val _favs = MutableStateFlow(prefs.favorites())
     val favs: StateFlow<Set<Long>> = _favs.asStateFlow()
@@ -166,7 +191,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         app.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         app.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
         TrashWorker.schedule(app)
-        viewModelScope.launch(Dispatchers.IO) { IndexUpdates.revision.sample(2000).collect { loadSearchCache(_items.value) } }
+        viewModelScope.launch(Dispatchers.IO) { IndexUpdates.revision.sample(4000).collect { loadSearchCache(_items.value) } }
     }
 
     private fun queueRefresh() {
@@ -182,7 +207,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh(force: Boolean = false) {
-        if (force) collectionChanged = true
+        if (force) { collectionChanged = true; IndexWorker.invalidate(getApplication<Application>()) }
         queueRefresh()
     }
 
@@ -199,7 +224,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
                         .sortedWith(compareByDescending<MediaItem> { it.dateMs }.thenByDescending { it.addedSeconds })
                 _items.value = merge(_items.value, media)
                 _trash.value = merge(_trash.value, trash)
-                _expiredTrash.value = com.lumio.gallery.data.TrashRetention.review(getApplication<Application>(), _trash.value)
+                val review = com.lumio.gallery.data.TrashRetention.review(getApplication<Application>(), _trash.value)
+                _expiredTrash.value = review.expired
+                _trashDays.value = review.remainingDays
+                if (review.deleted.isNotEmpty()) _trash.value = _trash.value.filterNot { it.id in review.deleted }
                 generation = latest
                 indexPhotos(_items.value)
             }

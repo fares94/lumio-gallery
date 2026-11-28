@@ -11,28 +11,51 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
+internal data class TrashReview(
+    val expired: List<MediaItem>,
+    val remainingDays: Map<Long, Int>,
+    val deleted: Set<Long>
+)
+
+internal const val TRASH_DAY_MS = 86_400_000L
+internal fun daysRemaining(since: Long, now: Long): Int {
+    val left = (since + 15 * TRASH_DAY_MS - now).coerceIn(0, 15 * TRASH_DAY_MS)
+    return ((left + TRASH_DAY_MS - 1) / TRASH_DAY_MS).toInt()
+}
+
 object TrashRetention {
-    private val retentionMs = TimeUnit.DAYS.toMillis(15)
     private fun key(item: MediaItem) = "${item.uri}:${item.expiresSeconds}"
 
     @Synchronized
-    fun review(context: Context, trash: List<MediaItem>): List<MediaItem> {
+    internal fun record(context: Context, items: List<MediaItem>, deletedAt: Long) {
         val prefs = context.getSharedPreferences("lumio_trash_seen", Context.MODE_PRIVATE)
         val editor = prefs.edit()
-        val live = trash.map(::key).toSet()
+        items.forEach { item ->
+            if (item.expiresSeconds > 0) editor.putLong(key(item), deletedAt)
+        }
+        editor.apply()
+    }
+
+    @Synchronized
+    internal fun review(context: Context, trash: List<MediaItem>): TrashReview {
+        val prefs = context.getSharedPreferences("lumio_trash_seen", Context.MODE_PRIVATE)
+        val editor = prefs.edit()
         val now = System.currentTimeMillis()
         val expired = mutableListOf<MediaItem>()
-        prefs.all.keys.filterNot { it in live }.forEach(editor::remove)
+        val remaining = mutableMapOf<Long, Int>()
+        val deleted = mutableSetOf<Long>()
+        val live = trash.map(::key).toHashSet()
+        prefs.all.forEach { (entry, seen) ->
+            if (seen is Long && now - seen > 60 * TRASH_DAY_MS && entry !in live) editor.remove(entry)
+        }
 
         for (item in trash) {
             val entry = key(item)
-            val seen = prefs.getLong(entry, 0)
-            if (seen == 0L) {
-                editor.putLong(entry, now)
-                continue
-            }
-            if (now - seen < retentionMs) continue
-            val deleted = runCatching {
+            val since = prefs.getLong(entry, 0).takeIf { it > 0 } ?: now.also { editor.putLong(entry, it) }
+            val days = daysRemaining(since, now)
+            remaining[item.id] = days
+            if (days > 0) continue
+            val removed = runCatching {
                 val columns = arrayOf(MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DATE_EXPIRES)
                 val sameEntry = context.contentResolver.query(item.uri, columns, null, null, null)?.use {
                     it.moveToFirst() && it.getInt(0) == 1 && it.getLong(1) == item.expiresSeconds && item.expiresSeconds > 0
@@ -41,10 +64,10 @@ object TrashRetention {
                     item.uri, "is_trashed=? AND date_expires=?", arrayOf("1", item.expiresSeconds.toString())
                 ) > 0
             }.getOrDefault(false)
-            if (deleted) editor.remove(entry) else expired.add(item)
+            if (removed) { editor.remove(entry); deleted.add(item.id) } else expired.add(item)
         }
         editor.apply()
-        return expired
+        return TrashReview(expired, remaining, deleted)
     }
 }
 

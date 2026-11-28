@@ -212,7 +212,10 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         }
     }
     BackHandler(showInfo) { showInfo=false }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+    var pendingTrash by remember { mutableStateOf<MediaItem?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) pendingTrash?.let { vm.recordTrash(listOf(it)) }
+        pendingTrash = null
         vm.refresh()
     }
 
@@ -330,6 +333,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }
                     IconButton(onClick = {
+                        pendingTrash = current
                         launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(current))).build())
                     }) {
                         Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color.White)

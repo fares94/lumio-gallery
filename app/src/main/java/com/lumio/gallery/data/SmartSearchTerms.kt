@@ -18,7 +18,7 @@ private val translations = mapOf(
     "car" to "سياره سيارات موتر مواتر",
     "sedan" to "صالون سيدان",
     "suv" to "جيب جيبات دفع رباعي",
-    "airplane" to "طياره طائره طيارات طائرات",
+    "airplane" to "طياره طائره طيارات طائرات airplanes aircraft",
     "building" to "مبني مباني بنايه بنايات buildings",
     "animal" to "حيوان حيوانات animals",
     "furniture" to "اثاث عفش",
@@ -66,8 +66,8 @@ internal fun containsSearchTerms(text: String, query: String): Boolean {
     return searchForm(query).trim().split(spaces).filter { it.isNotBlank() && it !in excluded }.all { token ->
         val unprefixed = if (token.startsWith("ال") && token.length > 3) token.drop(2) else token
         val translated = translations[token] ?: translations[unprefixed]
-        normalized.contains(token) || translated in words ||
-            (unprefixed != token && normalized.contains(unprefixed))
+        if (translated != null) translated in words || token in words || unprefixed in words
+        else normalized.contains(token) || (unprefixed != token && normalized.contains(unprefixed))
     }
 }
 
@@ -88,33 +88,4 @@ internal fun objectTerms(id: Int, label: String): List<String> = buildList {
         name in setOf("castle", "church", "monastery", "palace", "mosque", "stupa", "library", "barn", "greenhouse", "planetarium") -> add("building")
         name in setOf("desk", "chest", "wardrobe", "bookcase", "studio couch", "dining table", "rocking chair", "folding chair", "four-poster", "entertainment center") -> add("furniture")
     }
-}
-
-internal fun documentTerms(rawText: String): String {
-    val text = searchForm(rawText).replace(spaces, " ")
-    fun any(vararg phrases: String) = phrases.any { text.contains(searchForm(it)) }
-    val labels = mutableListOf<String>()
-    if (any("passport", "جواز سفر") || Regex("p<[a-z]{3}[a-z<]{10,}").containsMatchIn(text)) {
-        labels.add("passport travel document official")
-    }
-    if (any("civil id", "civil identification", "البطاقة المدنية", "بطاقة مدنية", "الرقم المدني")) {
-        labels.add("civilid civil id identity card document official")
-    } else if (any("identity card", "identification card", "national id", "بطاقة الهوية", "بطاقة هوية", "إثبات شخصية")) {
-        labels.add("identity card document official")
-    }
-    if (any("driving licence", "driving license", "driver license", "driver's license", "رخصة القيادة", "رخصة قيادة", "إجازة سوق")) {
-        labels.add("driving licence license document official")
-    }
-    if (any("invoice", "فاتورة")) labels.add("invoice document")
-    if (any("receipt", "إيصال", "وصل استلام") || any("subtotal", "المجموع") && any("cash", "visa", "change due", "نقدا")) {
-        labels.add("receipt document")
-    }
-    if (any("state of kuwait", "دولة الكويت", "وزارة", "ministry", "official document", "وثيقة رسمية") &&
-        text.count { it.isLetter() } >= 18) {
-        labels.add("official document")
-    }
-    if (labels.isEmpty() && text.count { it.isLetter() } > 90 && rawText.lineSequence().count { it.any(Char::isLetter) } > 3) {
-        labels.add("document")
-    }
-    return labels.joinToString(" ")
 }

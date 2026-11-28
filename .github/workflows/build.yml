@@ -20,45 +20,62 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
-      - name: Build signed release APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumioGallery-release-apk
+          path: previous
+          github-token: ${{ github.token }}
+          run-id: 46125424918
+      - name: Build and verify the signed Android release
         env:
           LUMIO_KEYSTORE_BASE64: ${{ secrets.LUMIO_KEYSTORE_BASE64 }}
           LUMIO_STORE_PASSWORD: ${{ secrets.LUMIO_STORE_PASSWORD }}
         run: |
+          set -euo pipefail
           test -n "$LUMIO_KEYSTORE_BASE64" && test -n "$LUMIO_STORE_PASSWORD"
           export LUMIO_KEYSTORE_PATH="$RUNNER_TEMP/lumio-release.p12"
           printf '%s' "$LUMIO_KEYSTORE_BASE64" | base64 --decode > "$LUMIO_KEYSTORE_PATH"
           chmod 600 "$LUMIO_KEYSTORE_PATH"
           trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
-          gradle testDebugUnitTest assembleRelease --stacktrace
+          gradle -PtestAbi=x86_64 testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest --stacktrace
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           apk=app/build/outputs/apk/release/app-release.apk
-          certs=$("$signer" verify --print-certs "$apk")
-          printf '%s\n' "$certs"
-          test "$(printf '%s\n' "$certs" | sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: //p' | sort -u)" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
+          certificate() {
+            "$signer" verify --print-certs "$1" | sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: //p' | sort -u
+          }
+          cert=$(certificate "$apk")
+          test "$cert" = "$(certificate previous/app-release.apk)"
+          test "$cert" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
+          printf 'Matching V0.6.0 certificate %s\n' "$cert"
           aapt="$(dirname "$signer")/aapt"
-          identity=$("$aapt" dump badging "$apk" | grep '^package:')
+          identity=$("$aapt" dump badging "$apk" | grep -E '^package:|^native-code:')
           printf '%s\n' "$identity"
           [[ "$identity" == *"name='com.lumio.gallery'"* ]]
-          [[ "$identity" == *"versionCode='6'"* && "$identity" == *"versionName='0.6.0'"* ]]
+          [[ "$identity" == *"versionCode='7'"* && "$identity" == *"versionName='0.6.1'"* ]]
+          test "$(grep '^native-code:' <<<"$identity" | xargs)" = "native-code: arm64-v8a"
           permissions=$("$aapt" dump permissions "$apk")
-          if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then
-            echo "Release APK requests internet access"
-            exit 1
-          fi
-          zipalign="$(dirname "$signer")/zipalign"
-          "$zipalign" -c -P 16 4 "$apk"
+          ! grep -Fq "android.permission.INTERNET" <<<"$permissions"
+          entries=$(unzip -Z1 "$apk")
+          ! grep -Ei 'tesseract|traineddata|tessdata|libleptonica' <<<"$entries"
+          "$(dirname "$signer")/zipalign" -c -P 16 4 "$apk"
+          wc -c previous/app-release.apk "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: LumioGallery-release-apk
           path: app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumio-instrumentation
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 3
 
-
-  upgrade-smoke:
+  android-checks:
     needs: build
-    if: github.ref_name == 'work/lumio-full-update' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: LumioGallery-release-apk
@@ -68,27 +85,21 @@ jobs:
           name: LumioGallery-release-apk
           path: previous
           github-token: ${{ github.token }}
-          run-id: 46098129693
-      - name: Enable emulator acceleration
+          run-id: 46125424918
+      - uses: actions/download-artifact@v4
+        with:
+          name: lumio-instrumentation
+          path: debug-artifacts
+      - name: Prepare emulator
         run: |
+          mkdir debug
+          find debug-artifacts -type f -name '*.apk' -exec cp {} debug/ \;
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install the signed update over 0.5.0
-        uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          target: default
-          script: |
-            adb install -g previous/app-release.apk
-            adb shell am start -W -n com.lumio.gallery/.MainActivity
-            adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.5.0'
-            adb logcat -c
-            adb install -r current/app-release.apk
-            adb shell am start -W -n com.lumio.gallery/.MainActivity
-            adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.0'
-            sleep 5
-            adb shell pidof com.lumio.gallery
-            adb logcat -d -s AndroidRuntime | tee /tmp/lumio-android-runtime.log
-            ! grep -q 'FATAL EXCEPTION' /tmp/lumio-android-runtime.log
+          target: google_apis
+          script: bash .github/scripts/check-android.sh

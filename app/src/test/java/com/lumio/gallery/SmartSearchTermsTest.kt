@@ -1,7 +1,7 @@
 package com.lumio.gallery
 
 import com.lumio.gallery.data.containsSearchTerms
-import com.lumio.gallery.data.documentTerms
+import com.lumio.gallery.data.visualLayout
 import com.lumio.gallery.data.objectTerms
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,12 +18,18 @@ class SmartSearchTermsTest {
     }
 
     @Test
-    fun readsBilingualDocumentSignalsAndArabicDigits() {
-        val text = "البطاقة المدنية ١٢٣٤٥"
-        val labels = documentTerms(text)
-        assertTrue(containsSearchTerms("$labels $text", "Civil ID 12345"))
-        assertTrue(containsSearchTerms(documentTerms("Driving License"), "رخصة"))
-        assertTrue(containsSearchTerms(documentTerms("فاتورة ضريبية"), "invoices"))
-        assertFalse(documentTerms("Thank you for the flowers").contains("receipt"))
+    fun visualDocumentCandidatesDoNotClaimAnIssuer() {
+        val width = 140
+        val height = 100
+        val pixels = IntArray(width * height) { 0xFFEAEAEA.toInt() }
+        assertNull(visualLayout(pixels, width, height, portrait = false))
+        for (y in listOf(30, 40, 50, 77, 86)) {
+            for (x in 17..123 step 3) pixels[y * width + x] = 0xFF333333.toInt()
+        }
+        val candidate = visualLayout(pixels, width, height, portrait = true)
+        assertEquals("document passport-like", candidate)
+        assertTrue(containsSearchTerms(candidate.orEmpty(), "جواز"))
+        assertFalse(containsSearchTerms(candidate.orEmpty(), "Civil IDs"))
+        assertTrue(containsSearchTerms("airplane", "Airplanes"))
     }
 }

@@ -11,15 +11,14 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import com.googlecode.tesseract.android.TessBaseAPI
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.io.File
 import java.nio.FloatBuffer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sqrt
+import java.io.DataInputStream
 
 internal data class IndexedFace(val bounds: RectF, val embedding: FloatArray)
 
@@ -33,26 +32,15 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
             lines.map { it.substringAfter(' ') }.toList()
         }
     }
-    private val ocr = lazy {
-        val root = File(context.noBackupFilesDir, "ocr_v1")
-        val data = File(root, "tessdata").apply { mkdirs() }
-        for (lang in listOf("eng", "ara")) {
-            val name = "$lang.traineddata"
-            val local = File(data, name)
-            if (!local.isFile) {
-                val temp = File(data, "$name.tmp")
-                context.assets.open("models/tessdata/$name").use { input ->
-                    temp.outputStream().use { input.copyTo(it) }
+    private val vehicleWeights by lazy {
+        DataInputStream(context.assets.open("models/vehicle-color.bin").buffered()).use { stream ->
+            buildMap {
+                while (true) {
+                    val id = stream.read()
+                    if (id < 0) break
+                    put(id * 256 + stream.readUnsignedByte(), ShortArray(1280) { stream.readShort() })
                 }
-                check(temp.renameTo(local)) { "Could not prepare OCR data" }
             }
-        }
-        TessBaseAPI().apply {
-            if (!init(root.absolutePath, "eng+ara")) {
-                recycle()
-                error("Could not initialize on-device OCR")
-            }
-            setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
         }
     }
 
@@ -102,45 +90,32 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
         }
     }
 
-    suspend fun classify(source: Bitmap): String {
+    suspend fun classify(source: Bitmap, portrait: Boolean): String {
         val center = minOf(source.width, source.height)
         val left = (source.width - center) / 2
         val top = (source.height - center) / 2
         val crop = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888)
         try {
             Canvas(crop).drawBitmap(source, Rect(left, top, left + center, top + center), Rect(0, 0, 224, 224), filtered)
-            val scores = run(classifier.value, crop, normalize = true) { floats(it[0] as OnnxTensor) }
-            val peak = scores.maxOrNull() ?: return ""
-            val weights = scores.map { exp((it - peak).toDouble()) }
-            val total = weights.sum()
-            val classes = scores.indices.sortedByDescending { scores[it] }.take(4).filter { weights[it] / total >= 0.12 }
-            val words = classes.flatMap { id -> objectTerms(id, labels[id]) }.toMutableList()
-            if (words.isNotEmpty()) dominantColor(crop)?.let(words::add)
-            return words.distinct().joinToString(" ")
+            return run(classifier.value, crop, normalize = true) { result ->
+                val scores = floats(result[0] as OnnxTensor)
+                val peak = scores.maxOrNull() ?: return@run ""
+                val probabilities = scores.map { exp((it - peak).toDouble()) }
+                val total = probabilities.sum()
+                val classes = scores.indices.sortedByDescending { scores[it] }.take(4).filter { probabilities[it] / total >= 0.12 }
+                val vehicle = classes.firstOrNull()?.takeIf { it in vehicleWeights }
+                val accepted = if (vehicle == null) classes.filterNot { it in vehicleWeights }
+                    else classes.filter { it == vehicle || it !in vehicleWeights }
+                val words = accepted.flatMap { id -> objectTerms(id, labels[id]) }.toMutableList()
+                if (vehicle != null) {
+                    val activation = floats(result[1] as OnnxTensor)
+                    localizedColor(crop, activation, vehicleWeights.getValue(vehicle))?.let(words::add)
+                }
+                visualDocument(source, portrait)?.let(words::add)
+                words.distinct().joinToString(" ")
+            }
         } finally {
             crop.recycle()
-        }
-    }
-
-    suspend fun recognize(source: Bitmap): String {
-        val api = ocr.value
-        return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { api.stop() }
-            try {
-                if (continuation.isActive) {
-                    api.setImage(source)
-                    // Recognition with a progress monitor can be stopped by WorkManager.
-                    api.getHOCRText(0)
-                    if (continuation.isActive) {
-                        val text = api.getUTF8Text().orEmpty().trim()
-                        continuation.resume(if (api.meanConfidence() >= 40) text.take(12000) else "")
-                    }
-                }
-            } catch (e: Exception) {
-                if (continuation.isActive) continuation.resumeWithException(e)
-            } finally {
-                api.clear()
-            }
         }
     }
 
@@ -177,7 +152,6 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
     }
 
     override fun close() {
-        if (ocr.isInitialized()) ocr.value.recycle()
         if (classifier.isInitialized()) classifier.value.close()
         if (detector.isInitialized()) detector.value.close()
         if (embedder.isInitialized()) embedder.value.close()
@@ -190,28 +164,41 @@ private fun floats(tensor: OnnxTensor): FloatArray = tensor.floatBuffer.let { bu
     FloatArray(buffer.remaining()).also { buffer.get(it) }
 }
 
-private fun dominantColor(image: Bitmap): String? {
-    val counts = mutableMapOf<String, Int>()
-    val hsv = FloatArray(3)
-    for (y in 56 until 168 step 3) for (x in 42 until 182 step 3) {
-        Color.colorToHSV(image.getPixel(x, y), hsv)
-        val (hue, saturation, brightness) = hsv
-        val color = when {
-            brightness < 0.16f -> "black"
-            saturation < 0.19f -> if (brightness > 0.78f) "white" else "gray"
-            hue < 16 || hue >= 345 -> "red"
-            hue < 43 -> if (brightness < 0.45f) "brown" else "orange"
-            hue < 71 -> "yellow"
-            hue < 164 -> "green"
-            hue < 255 -> "blue"
-            hue < 290 -> "purple"
-            else -> "pink"
-        }
-        counts[color] = (counts[color] ?: 0) + 1
+private fun localizedColor(image: Bitmap, activation: FloatArray, weights: ShortArray): String? {
+    val heat = FloatArray(49)
+    for (channel in weights.indices) {
+        val weight = weights[channel].toFloat()
+        for (cell in heat.indices) heat[cell] += activation[channel * heat.size + cell] * weight
     }
-    val total = counts.values.sum()
-    val chromatic = counts.filterKeys { it !in setOf("black", "white", "gray") }.maxByOrNull { it.value }
-    return chromatic?.takeIf { it.value >= total / 4 }?.key ?: counts.maxByOrNull { it.value }?.key
+    val low = heat.minOrNull() ?: return null
+    val high = heat.maxOrNull() ?: return null
+    if (high - low < 0.01f) return null
+    val counts = mutableMapOf<String, Float>()
+    val hsv = FloatArray(3)
+    for (cell in heat.indices) {
+        val relevance = (heat[cell] - low) / (high - low)
+        if (relevance < 0.67f) continue
+        val left = (cell % 7) * 32
+        val top = (cell / 7) * 32
+        for (y in top + 3 until top + 30 step 4) for (x in left + 3 until left + 30 step 4) {
+            Color.colorToHSV(image.getPixel(x, y), hsv)
+            val (hue, saturation, brightness) = hsv
+            val color = when {
+                brightness < 0.20f -> "black"
+                saturation < 0.20f -> if (brightness > 0.73f) "white" else "gray"
+                hue < 17 || hue >= 345 -> "red"
+                hue < 44 -> if (brightness < 0.45f) "brown" else "orange"
+                hue < 73 -> "yellow"
+                hue < 164 -> "green"
+                hue < 255 -> "blue"
+                hue < 290 -> "purple"
+                else -> "pink"
+            }
+            counts[color] = (counts[color] ?: 0f) + relevance
+        }
+    }
+    val best = counts.maxByOrNull { it.value } ?: return null
+    return best.key.takeIf { best.value >= counts.values.sum() * 0.33f }
 }
 
 private data class FaceDetection(val box: RectF, val score: Float, val landmarks: FloatArray)
