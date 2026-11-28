@@ -14,4 +14,8 @@
     <string name="menu_rename">Rename</string>
     <string name="menu_wallpaper">Set as wallpaper</string>
     <string name="menu_studio">Studio</string>
+    <string name="change_album_cover">Change album cover</string>
+    <string name="restore_album_cover">Restore default cover</string>
+    <string name="pin_album">Pin album</string>
+    <string name="unpin_album">Unpin album</string>
 </resources>

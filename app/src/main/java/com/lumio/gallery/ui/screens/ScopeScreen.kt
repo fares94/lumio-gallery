@@ -77,12 +77,13 @@ fun ScopeScreen(
     val albums by vm.localAlbums.collectAsState()
     val records by vm.searchRecords.collectAsState()
     val album = albums.firstOrNull { it.id == scope }
-    var localQuery by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    var localQuery by rememberSaveable(scope) { mutableStateOf("") }
+    var searching by rememberSaveable(scope) { mutableStateOf(false) }
     var order by rememberSaveable(scope) { mutableStateOf("Newest") }
     var sortDialog by remember { mutableStateOf(false) }
     var slideshow by remember { mutableStateOf(false) }
-    val list = remember(items, favs, scope, albums, records,localQuery,order) { val l=vm.albumItems(scope, items, favs, records, albums).filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name A–Z"->l.sortedBy{it.name.lowercase()};"Name Z–A"->l.sortedByDescending{it.name.lowercase()};"Smallest"->l.sortedBy{it.size};"Largest"->l.sortedByDescending{it.size};else->if(scope=="recent")l else l.sortedByDescending{it.dateMs}} }
+    val albumItems = remember(items, favs, scope, albums, records) { vm.albumItems(scope, items, favs, records, albums) }
+    val list = remember(albumItems, records, favs, localQuery, order) { val l=albumItems.filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name A–Z"->l.sortedBy{it.name.lowercase()};"Name Z–A"->l.sortedByDescending{it.name.lowercase()};"Smallest"->l.sortedBy{it.size};"Largest"->l.sortedByDescending{it.size};else->if(scope=="recent")l else l.sortedByDescending{it.dateMs}} }
     var adding by remember { mutableStateOf(false) }
     var addIds by remember { mutableStateOf(setOf<Long>()) }
     var creating by remember { mutableStateOf(false) }
@@ -122,6 +123,11 @@ fun ScopeScreen(
     }
     val chosen = list.filter { it.id in selected }
 
+    val covers by vm.albumCovers.collectAsState()
+    val coverPhotos = remember(albumItems, isTab) { if (isTab) emptyList() else albumItems.filterNot { it.isVideo } }
+    val (albumOptions, coverDialog) = albumMenuOptions(
+        vm, scope, coverPhotos, pinEligible = !isTab && (album != null || scope.startsWith("bucket_") || scope == "all" || scope == "fav")
+    )
     val scrollAlbumHeader = !isTab && !selecting && !searching && list.isNotEmpty()
     val albumHeader: @Composable () -> Unit = {
         TabHeader(
@@ -137,6 +143,7 @@ fun ScopeScreen(
             menu = { dismiss ->
                 val options = buildList<Pair<String, () -> Unit>> {
                     if (!isTab) {
+                        addAll(albumOptions)
                         if (album?.kind == "album") add("Add items" to { adding = true; addIds = emptySet() })
                         add("Album settings" to { sortDialog = true })
                         add("Create" to { selecting = true; selected = list.map { it.id }.toSet(); creating = true })
@@ -179,7 +186,7 @@ fun ScopeScreen(
                     onClick = { if (selecting) toggle(it) else {vm.setDisplayedItems(scope, list);onOpen(it)} },
                     onLongClick = { selecting = true; toggle(it) },
                     onScrollDirection = { if(isTab && !selecting) setNavHidden(it) },
-                    cover=if(!isTab&&!searching&&!selecting)list.firstOrNull()else null,
+                    cover = if (!isTab && !searching && !selecting) covers.coverFor(scope, albumItems) ?: list.firstOrNull() else null,
                     groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
                     onDragSelect={selecting=true;selected=selected+it.id},
                     header = if (scrollAlbumHeader) albumHeader else null
@@ -199,6 +206,7 @@ fun ScopeScreen(
             )
         }
     }
+    coverDialog()
     if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Largest", "Name A–Z", "Name Z–A", "Newest", "Oldest", "Smallest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
     if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {

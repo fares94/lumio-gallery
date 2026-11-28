@@ -45,6 +45,16 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     val hiddenAlbums = _hiddenAlbums.asStateFlow()
     private val _essentialAlbums = MutableStateFlow(albumStore.essentials())
     val essentialAlbums = _essentialAlbums.asStateFlow()
+    private val _albumCovers = MutableStateFlow(albumStore.covers())
+    val albumCovers = _albumCovers.asStateFlow()
+
+    fun setAlbumCover(scope: String, photo: MediaItem?) {
+        require(photo?.isVideo != true)
+        val covers = if (photo == null) _albumCovers.value - scope
+            else _albumCovers.value + (scope to photo.uri.toString())
+        albumStore.setCovers(covers)
+        _albumCovers.value = covers
+    }
     fun createAlbum(name: String, kind: String, query: String = "", members: Set<String> = emptySet()) {
         if (name.isBlank()) return
         _localAlbums.value = _localAlbums.value + albumStore.create(name, kind, query, members)

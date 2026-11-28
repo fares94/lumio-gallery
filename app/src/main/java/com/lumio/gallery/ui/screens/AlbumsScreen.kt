@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material3.*
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +55,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.lumio.gallery.R
+import com.lumio.gallery.ui.MediaGrid
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,19 +72,28 @@ import com.lumio.gallery.ui.pinchColumns
 import com.lumio.gallery.ui.scopeItems
 
 private data class AlbumEntry(
-    val scope: String, val name: String, val count: Int, val cover: MediaItem?, val size: Long = 0
+    val scope: String, val name: String, val count: Int, val cover: MediaItem?, val size: Long = 0,
+    val customCover: MediaItem? = null
 )
 
-private fun buildAlbums(items: List<MediaItem>, favs: Set<Long>): Pair<List<AlbumEntry>, List<AlbumEntry>> {
+internal fun Map<String, String>.coverFor(scope: String, items: List<MediaItem>): MediaItem? =
+    this[scope]?.let { uri -> items.firstOrNull { !it.isVideo && it.uri.toString() == uri } }
+
+private fun isDefaultAlbum(name: String) =
+    name.equals("Camera", true) || name.startsWith("Screenshot", true) || name.equals("Download", true)
+
+private fun buildAlbums(
+    items: List<MediaItem>, favs: Set<Long>, covers: Map<String, String>
+): Pair<List<AlbumEntry>, List<AlbumEntry>> {
     val buckets = items.groupBy { it.bucketId }.map { (id, l) ->
-        AlbumEntry("bucket_$id", l.first().bucketName, l.size, l.maxByOrNull { it.dateMs }, l.sumOf { it.size })
+        AlbumEntry("bucket_$id", l.first().bucketName, l.size, l.maxByOrNull { it.dateMs }, l.sumOf { it.size }, covers.coverFor("bucket_$id", l))
     }
     val ess = mutableListOf<AlbumEntry>()
-    if (items.isNotEmpty()) ess += AlbumEntry("all", "Recent", items.size, items.maxByOrNull { it.addedSeconds }, items.sumOf { it.size })
+    if (items.isNotEmpty()) ess += AlbumEntry("all", "Recent", items.size, items.maxByOrNull { it.addedSeconds }, items.sumOf { it.size }, covers.coverFor("all", items))
     ess += buckets.filter { it.name.equals("Camera", true) }
     ess += buckets.filter { it.name.startsWith("Screenshot", true) }
     val favList = items.filter { it.id in favs }
-    if (favList.isNotEmpty()) ess += AlbumEntry("fav", "Favourites", favList.size, favList.maxByOrNull { it.dateMs }, favList.sumOf { it.size })
+    if (favList.isNotEmpty()) ess += AlbumEntry("fav", "Favourites", favList.size, favList.maxByOrNull { it.dateMs }, favList.sumOf { it.size }, covers.coverFor("fav", favList))
     ess += buckets.filter { it.name.equals("Download", true) }
     val used = ess.map { it.scope }.toSet()
     val others = buckets.filter { it.scope !in used }.sortedByDescending { it.cover?.dateMs ?: 0L }
@@ -135,10 +148,11 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     var rule by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var selecting by remember { mutableStateOf(false) }
-    val (defaults, ordinary) = remember(items, favs) { buildAlbums(items, favs) }
-    val virtual = remember(local, items, records, favs) { local.map { album ->
+    val covers by vm.albumCovers.collectAsState()
+    val (defaults, ordinary) = remember(items, favs, covers) { buildAlbums(items, favs, covers) }
+    val virtual = remember(local, items, records, favs, covers) { local.map { album ->
         val list = vm.albumItems(album.id, items, favs, records, local)
-        AlbumEntry(album.id, album.name, if (album.kind == "group") album.members.size else list.size, list.maxByOrNull { it.dateMs }, list.sumOf { it.size })
+        AlbumEntry(album.id, album.name, if (album.kind == "group") album.members.size else list.size, list.maxByOrNull { it.dateMs }, list.sumOf { it.size }, covers.coverFor(album.id, list))
     } }
     val all = remember(defaults, ordinary, virtual, sortBy) {
         val entries = defaults + ordinary + virtual
@@ -195,7 +209,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
                         Text("Pinned albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 6.dp))
                     }
                     items(essentials, key = { "e_" + it.scope }) { a ->
-                        AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.cover, aspect) { clickAlbum(a.scope) }
+                        AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.customCover ?: a.cover, aspect) { clickAlbum(a.scope) }
                     }
                 }
                 if (others.isNotEmpty()) {
@@ -206,7 +220,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
                         }
                     }
                     if (expanded || selecting) items(others, key = { "o_" + it.scope }) { a ->
-                        AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.cover, aspect) { clickAlbum(a.scope) }
+                        AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.customCover ?: a.cover, aspect) { clickAlbum(a.scope) }
                     }
                 }
             }
@@ -258,14 +272,15 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
     val favs by vm.favs.collectAsState()
     val people by vm.people.collectAsState()
     val records by vm.searchRecords.collectAsState()
-    val entries = remember(items, favs, people, records) {
+    val covers by vm.albumCovers.collectAsState()
+    val entries = remember(items, favs, people, records, covers) {
         val documents = vm.albumItems("documents", items, favs, records, emptyList())
         listOf("screenshots" to "Screenshots", "videos" to "Videos", "fav" to "Favourites", "gif" to "GIFs", "pano" to "Panoramas")
             .map { (s, n) ->
                 val l = scopeItems(s, items, favs)
-                AlbumEntry(s, n, l.size, l.firstOrNull())
+                AlbumEntry(s, n, l.size, l.firstOrNull(), customCover = covers.coverFor(s, l))
             }.filter { it.count > 0 } + listOf(
-                AlbumEntry("documents", "Documents", documents.size, documents.firstOrNull()),
+                AlbumEntry("documents", "Documents", documents.size, documents.firstOrNull(), customCover = covers.coverFor("documents", documents)),
                 AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
             )
     }
@@ -282,7 +297,7 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(entries, key = { it.scope }) { a ->
-                    AlbumCard(a.name, a.count, a.cover, 1.1f) { if (a.scope == "people") onPeople() else onOpen(a.scope) }
+                    AlbumCard(a.name, a.count, a.customCover ?: a.cover, 1.1f) { if (a.scope == "people") onPeople() else onOpen(a.scope) }
                 }
             }
         }
@@ -296,16 +311,77 @@ fun GroupScreen(vm: GalleryViewModel, id: String, onBack: () -> Unit, onOpen: (S
     val records by vm.searchRecords.collectAsState()
     val albums by vm.localAlbums.collectAsState()
     val group = albums.firstOrNull { it.id == id }
+    val covers by vm.albumCovers.collectAsState()
+    val photos = remember(group, items, favs, records, albums) {
+        if (group == null) emptyList()
+        else vm.albumItems(id, items, favs, records, albums).filterNot { it.isVideo }
+    }
+    val (albumOptions, coverDialog) = albumMenuOptions(vm, id, photos, pinEligible = group != null)
     val collator = java.text.Collator.getInstance(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
     fun memberName(member: String) = albums.firstOrNull { it.id == member }?.name ?: com.lumio.gallery.ui.scopeTitle(member, items)
     val members = group?.members?.sortedWith(compareBy(collator) { memberName(it) }).orEmpty()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TabHeader(group?.name ?: "Group", "", onBack = onBack)
+        TabHeader(group?.name ?: "Group", "", onBack = onBack, menu = { dismiss ->
+            AlphabeticalMenu(albumOptions, dismiss)
+        })
         LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(members) { member ->
                 val list = vm.albumItems(member, items, favs, records, albums)
-                AlbumCard(memberName(member), list.size, list.firstOrNull(), .8f) { onOpen(member) }
+                AlbumCard(memberName(member), list.size, covers.coverFor(member, list) ?: list.firstOrNull(), .8f) { onOpen(member) }
             }
         }
     }
+    coverDialog()
+}
+
+@Composable
+internal fun albumMenuOptions(
+    vm: GalleryViewModel, scope: String, photos: List<MediaItem>, pinEligible: Boolean
+): Pair<List<Pair<String, () -> Unit>>, @Composable () -> Unit> {
+    val covers by vm.albumCovers.collectAsState()
+    val pinned by vm.essentialAlbums.collectAsState()
+    val items by vm.items.collectAsState()
+    val favs by vm.favs.collectAsState()
+    val pinnedIds = pinned ?: remember(items, favs, pinEligible) {
+        if (!pinEligible) return@remember emptySet()
+        buildSet {
+            if (items.isNotEmpty()) add("all")
+            if (items.any { it.id in favs }) add("fav")
+            items.forEach { if (isDefaultAlbum(it.bucketName)) add("bucket_${it.bucketId}") }
+        }
+    }
+    var picking by rememberSaveable(scope) { mutableStateOf(false) }
+    val options = buildList<Pair<String, () -> Unit>> {
+        if (photos.isNotEmpty()) add(stringResource(R.string.change_album_cover) to { picking = true })
+        if (scope in covers) add(stringResource(R.string.restore_album_cover) to { vm.setAlbumCover(scope, null) })
+        if (pinEligible) {
+            val isPinned = scope in pinnedIds
+            add(stringResource(if (isPinned) R.string.unpin_album else R.string.pin_album) to {
+                vm.setEssentialAlbums(if (isPinned) pinnedIds - scope else pinnedIds + scope)
+            })
+        }
+    }
+    val dialog: @Composable () -> Unit = {
+        if (picking) {
+            AlertDialog(
+                onDismissRequest = { picking = false },
+                title = { Text(stringResource(R.string.change_album_cover)) },
+                text = {
+                    Box(Modifier.fillMaxWidth().height(300.dp)) {
+                        val chosen = covers.coverFor(scope, photos)
+                        val choose: (MediaItem) -> Unit = {
+                            vm.setAlbumCover(scope, it)
+                            picking = false
+                        }
+                        MediaGrid(
+                            photos, emptySet(), "album_cover_picker", vm, true, setOfNotNull(chosen?.id),
+                            choose, choose, bottomPadding = 0.dp, groupByDate = false
+                        )
+                    }
+                },
+                confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } }
+            )
+        }
+    }
+    return options to dialog
 }

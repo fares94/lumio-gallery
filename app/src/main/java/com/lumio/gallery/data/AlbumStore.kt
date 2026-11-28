@@ -20,6 +20,15 @@ class AlbumStore(context: Context) {
         prefs.edit().putString("local_albums", a.toString()).apply()
     }
     fun create(name: String, kind: String, query: String, members: Set<String>): LocalAlbum = LocalAlbum("local_${UUID.randomUUID()}", name.trim(), kind, query.trim(), members)
+    fun covers(): Map<String, String> = runCatching {
+        val stored = JSONObject(prefs.getString("album_covers", "{}") ?: "{}")
+        stored.keys().asSequence().associateWith { stored.getString(it) }
+    }.getOrDefault(emptyMap())
+
+    fun setCovers(covers: Map<String, String>) {
+        prefs.edit().putString("album_covers", JSONObject(covers).toString()).apply()
+    }
+
     fun hidden(): Set<String> = prefs.getStringSet("hidden_albums", emptySet())?.toSet().orEmpty()
     fun essentials(): Set<String>? = prefs.getStringSet("essential_albums", null)?.toSet()
     fun setHidden(ids: Set<String>) { prefs.edit().putStringSet("hidden_albums", ids).apply() }

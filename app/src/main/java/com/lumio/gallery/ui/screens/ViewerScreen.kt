@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -62,7 +61,23 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import android.view.LayoutInflater
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.outlined.BrightnessMedium
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -164,6 +179,34 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
 
     val current = list.getOrNull(pagerState.currentPage)
     val coroutine = rememberCoroutineScope()
+    val adjustments = remember(ctx, window) { ViewerAdjustments(ctx, window) }
+    DisposableEffect(adjustments) { onDispose { adjustments.restoreBrightness() } }
+    var level by remember { mutableStateOf<Pair<ViewerSwipe, Float>?>(null) }
+    var hideLevel by remember { mutableStateOf<Job?>(null) }
+    val navigate by rememberUpdatedState<(Boolean) -> Unit> { up ->
+        if (up) showInfo = true else if (showInfo) showInfo = false else onBack()
+    }
+    val detailsSlop = with(LocalDensity.current) { 60.dp.toPx() }
+    val detailsScroll = remember(detailsSlop) {
+        object : NestedScrollConnection {
+            private var pull = 0f
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                pull = if (available.y > 0) pull + available.y else 0f
+                if (pull >= detailsSlop) {
+                    pull = 0f
+                    showInfo = false
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                pull = 0f
+                return Velocity.Zero
+            }
+        }
+    }
     var keepScreenOn by remember { mutableStateOf(true) }
     var videoMenu by remember { mutableStateOf(false) }
     var gifDialog by remember { mutableStateOf(false) }
@@ -220,16 +263,17 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     }
 
     Column(Modifier.fillMaxSize().background(if (showInfo) MaterialTheme.colorScheme.background else Color.Black)) {
-    Box(Modifier.weight(1f).background(Color.Black).pointerInput(zoomed, showInfo) {
-        if (!zoomed && !showInfo) {
-            var dragY = 0f
-            detectVerticalDragGestures(
-                onDragStart = { dragY = 0f },
-                onVerticalDrag = { _, delta -> dragY += delta },
-                onDragEnd = { if (dragY < -64.dp.toPx()) showInfo = true }
-            )
-        }
-    }) {
+    Box(
+        Modifier.weight(1f).background(Color.Black).viewerVerticalSwipes(
+            zoomed, showInfo, current?.isVideo == true, adjustments,
+            onNavigate = { navigate(it) },
+            onLevel = { action, value ->
+                level = action to value
+                hideLevel?.cancel()
+                hideLevel = coroutine.launch { delay(850); level = null }
+            }
+        )
+    ) {
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = !zoomed && !showInfo,
@@ -237,18 +281,38 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = list[page]
+            val onTap = { if (showInfo) showInfo = false else { chromeVisible = !chromeVisible; level = null } }
+            val onZoomed = { value: Boolean -> if (pagerState.currentPage == page) zoomed = value }
             if (item.isVideo) {
-                VideoPage(item, active = pagerState.settledPage == page, controlsVisible = !showInfo, keepScreenOn = keepScreenOn)
-            } else {
-                ZoomImage(
-                    item,
-                    onTap = { if (showInfo) showInfo = false else chromeVisible = !chromeVisible },
-                    onZoomed = { z -> if (pagerState.currentPage == page) zoomed = z }
+                VideoPage(
+                    item, active = pagerState.settledPage == page,
+                    controlsVisible = !showInfo && chromeVisible, keepScreenOn = keepScreenOn,
+                    allowZoom = !showInfo, onTap = onTap, onZoomed = onZoomed
                 )
+            } else {
+                ZoomImage(item, onTap = onTap, onZoomed = onZoomed)
             }
         }
 
-        if (!showInfo && (chromeVisible || current?.isVideo == true)) {
+        if (!showInfo && chromeVisible && current?.isVideo == true) {
+            level?.let { (action, value) ->
+                val volume = action == ViewerSwipe.VOLUME
+                Surface(
+                    modifier = Modifier.align(if (volume) Alignment.CenterEnd else Alignment.CenterStart)
+                        .windowInsetsPadding(WindowInsets.displayCutout).padding(horizontal = 12.dp),
+                    color = Color(0xCC1C1B1F), shape = CircleShape
+                ) {
+                    Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (volume) Icons.Outlined.VolumeUp else Icons.Outlined.BrightnessMedium,
+                            contentDescription = if (volume) "Media volume" else "Brightness", tint = Color.White)
+                        Text("${(value * 100).roundToInt()}%", color = Color.White)
+                    }
+                }
+            }
+        }
+
+        if (!showInfo && chromeVisible) {
         IconButton(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp)
@@ -347,7 +411,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     if (showInfo && current != null) {
         val m=current
         val details by androidx.compose.runtime.produceState(emptyList<String>(),m.uri) { value=withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(android.provider.MediaStore.setRequireOriginal(m.uri))?.use { stream -> val ex=androidx.exifinterface.media.ExifInterface(stream); listOfNotNull(ex.getAttribute("Model"),ex.getAttribute("LensModel"),ex.getAttribute("FocalLength")?.let{"Focal length: $it"},ex.getAttribute("PhotographicSensitivity")?.let{"ISO $it"},ex.getAttribute("FNumber")?.let{"F/$it"},ex.getAttribute("ExposureTime")?.let{"Exposure: $it s"},ex.latLong?.let{"GPS: ${it[0]}, ${it[1]}"}) }.orEmpty() }.getOrDefault(emptyList()) } }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        Column(Modifier.fillMaxWidth().weight(1f).nestedScroll(detailsScroll).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             IconButton(onClick={showInfo=false}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
             Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text(Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG)))
@@ -490,8 +554,17 @@ private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) ->
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VideoPage(item: MediaItem, active: Boolean, controlsVisible: Boolean, keepScreenOn: Boolean) {
+private fun VideoPage(
+    item: MediaItem,
+    active: Boolean,
+    controlsVisible: Boolean,
+    keepScreenOn: Boolean,
+    allowZoom: Boolean,
+    onTap: () -> Unit,
+    onZoomed: (Boolean) -> Unit
+) {
     val ctx = LocalContext.current
     val scope=rememberCoroutineScope()
     val prefs = remember(ctx) { com.lumio.gallery.data.Prefs(ctx) }
@@ -524,9 +597,13 @@ private fun VideoPage(item: MediaItem, active: Boolean, controlsVisible: Boolean
     }
     DisposableEffect(active,exo){val callback:()->Unit={exo.volume=1f;muted=false};if(active)VideoPlaybackKeys.unmute=callback;onDispose{if(VideoPlaybackKeys.unmute===callback)VideoPlaybackKeys.unmute=null}}
     LaunchedEffect(exo,active){while(active){playing=exo.isPlaying;position=exo.currentPosition;duration=exo.duration.takeIf{it>0}?:item.durationMs.coerceAtLeast(1);delay(200)}}
-    Column(Modifier.fillMaxSize().padding(bottom = if (controlsVisible) 96.dp else 0.dp)){
-        AndroidView(factory={c->PlayerView(c).apply{player=exo;useController=false;isClickable=false}},update={it.player=exo;it.keepScreenOn=active && keepScreenOn},modifier=Modifier.weight(1f).fillMaxWidth())
-        if (controlsVisible) {
+    val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
+        ZoomVideo(exo, active, keepScreenOn, allowZoom, onTap, onZoomed)
+        if (controlsVisible) Column(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
+                .background(Color(0x66000000))
+        ) {
         Slider(value=position.toFloat().coerceIn(0f,duration.toFloat()),onValueChange={exo.seekTo(it.toLong());position=it.toLong()},valueRange=0f..duration.toFloat(),modifier=Modifier.padding(horizontal=16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
             IconButton(onClick={if(exo.playWhenReady && exo.playbackState != Player.STATE_ENDED) exo.pause() else { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,"Play/Pause",tint=Color.White)}
@@ -538,4 +615,84 @@ private fun VideoPage(item: MediaItem, active: Boolean, controlsVisible: Boolean
         }
     }
 }
+@Composable
+internal fun ZoomVideo(
+    player: ExoPlayer,
+    active: Boolean,
+    keepScreenOn: Boolean,
+    allowZoom: Boolean,
+    onTap: () -> Unit,
+    onZoomed: (Boolean) -> Unit
+) {
+    val tap by rememberUpdatedState(onTap)
+    val zoomed by rememberUpdatedState(onZoomed)
+    val coroutine = rememberCoroutineScope()
+    var scale by remember(player) { mutableFloatStateOf(1f) }
+    var offset by remember(player) { mutableStateOf(Offset.Zero) }
+    var animation by remember(player) { mutableStateOf<Job?>(null) }
+    LaunchedEffect(active, allowZoom) {
+        if (!active || !allowZoom) {
+            animation?.cancel()
+            scale = 1f
+            offset = Offset.Zero
+            zoomed(false)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        AndroidView(
+            factory = { context ->
+                (LayoutInflater.from(context).inflate(R.layout.gallery_video_player, null) as PlayerView).apply {
+                    isClickable = false
+                }
+            },
+            update = {
+                it.player = player
+                it.keepScreenOn = active && keepScreenOn
+            },
+            modifier = Modifier.matchParentSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offset.x
+                translationY = offset.y
+            }
+        )
+        Box(
+            Modifier.matchParentSize()
+                .pointerInput(allowZoom) {
+                    detectTapGestures(
+                        onTap = { tap() },
+                        onDoubleTap = if (!allowZoom) null else { point ->
+                            animation?.cancel()
+                            val fromScale = scale
+                            val fromOffset = offset
+                            val target = if (scale > 1f) 1f else 2.5f
+                            val destination = Offset(
+                                (size.width / 2f - point.x) * (target - 1f),
+                                (size.height / 2f - point.y) * (target - 1f)
+                            )
+                            animation = coroutine.launch {
+                                zoomed(true)
+                                animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(260)) { value, _ ->
+                                    scale = fromScale + (target - fromScale) * value
+                                    offset = fromOffset + (destination - fromOffset) * value
+                                }
+                                zoomed(target > 1f)
+                            }
+                        }
+                    )
+                }
+                .pointerInput(scale > 1f, allowZoom) {
+                    if (scale <= 1f || !allowZoom) return@pointerInput
+                    detectDragGestures(onDragStart = { animation?.cancel() }) { change, drag ->
+                        change.consume()
+                        val x = size.width * (scale - 1f) / 2f
+                        val y = size.height * (scale - 1f) / 2f
+                        offset = Offset((offset.x + drag.x).coerceIn(-x, x), (offset.y + drag.y).coerceIn(-y, y))
+                    }
+                }
+        )
+    }
+}
+
 object VideoPlaybackKeys { var unmute:(()->Unit)?=null }

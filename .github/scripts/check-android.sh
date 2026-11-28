@@ -3,13 +3,21 @@ set -euo pipefail
 
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
-adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.3'
+baseline=$(adb shell dumpsys package com.lumio.gallery)
+grep -F 'versionName=0.6.4' <<<"$baseline"
+data_identity() {
+  grep -E '^[[:space:]]+(userId|dataDir|firstInstallTime)=' <<<"$1"
+}
+before=$(data_identity "$baseline")
+grep -Fq 'firstInstallTime=' <<<"$before"
 
 if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb logcat -c
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
-  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.4'
+  upgraded=$(adb shell dumpsys package com.lumio.gallery)
+  grep -F 'versionName=0.6.5' <<<"$upgraded"
+  test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery
   adb logcat -d -s AndroidRuntime > "$RUNNER_TEMP/lumio-android-runtime.log"
@@ -18,7 +26,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   fi
   echo 'In-place upgrade with the published ARM64 build passed'
 else
-  echo 'Exact ARM64 upgrade test skipped because this emulator lacks the ARM64 bridge'
+  echo 'The emulator lacks ARM64 support for the exact in-place upgrade test' >&2
+  exit 1
 fi
 
 # Only the disposable emulator app is removed before installing the instrumented debug build.
@@ -34,7 +43,11 @@ run_tests() {
   printf '%s\n' "$report"
   grep -Eq 'OK \([0-9]+ tests?\)' <<<"$report"
 }
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
 run_tests
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+run_tests -e class com.lumio.gallery.CollageInsetsTest
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
 adb shell locksettings clear --old "$device_pin" >/dev/null
 unset device_pin
 run_tests -e screenOffIndex yes -e class com.lumio.gallery.ChargingIndexTest

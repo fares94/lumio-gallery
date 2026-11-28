@@ -13,4 +13,8 @@
     <string name="menu_rename">إعادة التسمية</string>
     <string name="menu_wallpaper">تعيين كخلفية</string>
     <string name="menu_studio">الاستوديو</string>
+    <string name="change_album_cover">تغيير غلاف الألبوم</string>
+    <string name="restore_album_cover">استعادة الغلاف الافتراضي</string>
+    <string name="pin_album">تثبيت الألبوم</string>
+    <string name="unpin_album">إلغاء تثبيت الألبوم</string>
 </resources>
