@@ -19,8 +19,8 @@ internal class VaultAccess(private val context: Context) {
     private val bio = AtomicFile(File(context.noBackupFilesDir, "vault_bio_v2"))
     private val attempts = context.getSharedPreferences("lumio_vault_attempts", Context.MODE_PRIVATE)
 
-    fun hasPin() = pin.exists()
-    fun hasBiometrics() = bio.exists()
+    fun hasPin() = pin.hasContent()
+    fun hasBiometrics() = bio.hasContent()
 
     private fun derive(value: String, salt: ByteArray): SecretKeySpec {
         val pepper = DeviceKeys.protectedSecret(context, PIN_ALIAS)

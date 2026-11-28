@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -54,6 +55,13 @@ internal fun openSeal(key: SecretKey, bytes: ByteArray, purpose: String): ByteAr
     }
 }
 
+internal fun AtomicFile.hasContent(): Boolean = try {
+    openRead().use { true }
+} catch (e: FileNotFoundException) {
+    if (baseFile.exists()) throw e
+    false
+}
+
 internal fun AtomicFile.writeBytesSafely(bytes: ByteArray) {
     val output = startWrite()
     try {
@@ -72,7 +80,7 @@ internal object DeviceKeys {
     @Synchronized
     fun protectedSecret(context: Context, alias: String, size: Int = 32): ByteArray {
         val envelope = AtomicFile(File(context.noBackupFilesDir, alias))
-        if (envelope.exists()) {
+        if (envelope.hasContent()) {
             val key = checkNotNull(aesKey(alias, create = false))
             return openSeal(key, envelope.readFully(), alias)
         }

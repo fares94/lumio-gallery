@@ -64,6 +64,8 @@ class LocalStorageTest {
                 database.endTransaction()
             }
         }
+        val previousOcr = File(context.noBackupFilesDir, "ocr_v1").apply { mkdirs() }
+        File(previousOcr, "legacy-asset").writeText("fixture")
         val start = android.os.SystemClock.elapsedRealtime()
         OfflineSearchIndex(context).useIndex { index ->
             val records = index.snapshot(items)
@@ -75,6 +77,7 @@ class LocalStorageTest {
             assertEquals(600, person.faces.size)
             assertEquals(4000, index.pending(items).size)
         }
+        assertFalse(previousOcr.exists())
         val dbBytes = file.readBytes().decodeToString()
         assertFalse(dbBytes.contains("fixture OCR text"))
         assertFalse(dbBytes.contains("Fixture name"))
@@ -101,6 +104,24 @@ class LocalStorageTest {
         access.change("72619483", "51842071")
         assertTrue(runCatching { access.unlock("72619483", create = false) }.isFailure)
         assertPersistentVault()
+    }
+
+    @Test fun failedLegacyMigrationLeavesTheOriginalCiphertext() {
+        val context = isolated("test-vault-failed")
+        val dir = File(context.noBackupFilesDir, "private_vault").apply { mkdirs() }
+        val key = checkNotNull(aesKey("lumio_private_v1"))
+        val bytes = ByteArrayOutputStream().also {
+            DataOutputStream(it).use { stream -> stream.writeUTF("broken.jpg"); stream.writeUTF("image/jpeg") }
+        }.toByteArray()
+        val cipher = encryptCipher(key)
+        val meta = File(dir, "broken.meta").apply { writeBytes(byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + cipher.doFinal(bytes)) }
+        val data = File(dir, "broken.data").apply { writeBytes(byteArrayOf(12, 1, 2)) }
+        VaultAccess(context).unlock("72619483", create = true).use {
+            assertEquals(1, it.migrateLegacy())
+            assertTrue(it.list().isEmpty())
+            assertTrue(meta.exists())
+            assertArrayEquals(byteArrayOf(12, 1, 2), data.readBytes())
+        }
     }
 
     @Test fun assertPersistentVault() {

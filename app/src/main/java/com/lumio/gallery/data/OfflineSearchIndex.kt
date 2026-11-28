@@ -161,10 +161,16 @@ class OfflineSearchIndex(private val context: Context) {
             ).use { if (it.moveToFirst()) it.getString(0) to it.getInt(1) else null }
             if (previous != null) {
                 checkCharging()
-                if (stillAvailable(item)) {
-                    db.writableDatabase.update("records", ContentValues().apply { put("k", currentKey) }, "k=?", arrayOf(previous.first))
-                    if (previous.second == 2) index(item, models) else IndexUpdates.changed()
+                val database = db.writableDatabase
+                database.beginTransaction()
+                try {
+                    if (!stillAvailable(item)) return
+                    database.update("records", ContentValues().apply { put("k", currentKey) }, "k=?", arrayOf(previous.first))
+                    database.setTransactionSuccessful()
+                } finally {
+                    database.endTransaction()
                 }
+                if (previous.second == 2) index(item, models) else IndexUpdates.changed()
                 return
             }
             val bitmap = runCatching { readBitmap(context, item.uri, 1500) }.getOrNull()
@@ -184,11 +190,12 @@ class OfflineSearchIndex(private val context: Context) {
             }
         }
         checkCharging()
-        if (!stillAvailable(item)) return
         val k = key(item)
         val database = db.writableDatabase
         database.beginTransaction()
         try {
+            // Serialize with index removal after a media file enters the private album.
+            if (!stillAvailable(item)) return
             val values = ContentValues().apply {
                 put("k", k)
                 put("uri", uriKey(item))

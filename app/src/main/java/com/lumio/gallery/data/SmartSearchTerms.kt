@@ -60,12 +60,14 @@ private val translations = mapOf(
     "official" to "رسمي رسميه"
 ).flatMap { (word, variants) -> variants.split(' ').map { searchForm(it) to word } }.toMap()
 
+private val canonicalTerms = translations.values.toSet()
+
 internal fun containsSearchTerms(text: String, query: String): Boolean {
     val normalized = searchForm(text)
     val words = normalized.split(separators).toHashSet()
     return searchForm(query).trim().split(spaces).filter { it.isNotBlank() && it !in excluded }.all { token ->
         val unprefixed = if (token.startsWith("ال") && token.length > 3) token.drop(2) else token
-        val translated = translations[token] ?: translations[unprefixed]
+        val translated = translations[token] ?: translations[unprefixed] ?: token.takeIf { it in canonicalTerms }
         if (translated != null) translated in words || token in words || unprefixed in words
         else normalized.contains(token) || (unprefixed != token && normalized.contains(unprefixed))
     }

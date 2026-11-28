@@ -51,8 +51,16 @@ internal fun visualLayout(pixels: IntArray, width: Int, height: Int, portrait: B
     var bandStart = -1
     var span = 0
     for (y in top + h / 12 until bottom - 1) {
-        val ink = (left + w / 12..right - w / 12).filter { x -> luminance(pixels[y * width + x]) < 115 }
-        val spread = if (ink.size >= w * 0.09 && ink.size <= w * 0.60) ink.last() - ink.first() else 0
+        var first = -1
+        var last = -1
+        var ink = 0
+        for (x in left + w / 12..right - w / 12) {
+            if (luminance(pixels[y * width + x]) >= 115) continue
+            if (first < 0) first = x
+            last = x
+            ink++
+        }
+        val spread = if (ink >= w * 0.09 && ink <= w * 0.60) last - first else 0
         if (spread >= w * 0.42) {
             if (bandStart < 0) bandStart = y
             span = maxOf(span, spread)

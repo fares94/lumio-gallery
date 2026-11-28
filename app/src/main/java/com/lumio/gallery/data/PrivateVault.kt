@@ -2,6 +2,8 @@ package com.lumio.gallery.data
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.system.Os
+import android.system.OsConstants
 import android.util.AtomicFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -109,11 +111,18 @@ class PrivateVault internal constructor(private val context: Context, private va
         try {
             val input = context.contentResolver.openInputStream(item.uri) ?: error("Cannot read media")
             input.use { publish(entry, it) }
+            syncCurrentDirectory()
             entry
         } catch (e: Exception) {
+            File(current, "${entry.id}.meta").delete()
             File(current, "${entry.id}.data").delete()
             throw e
         }
+    }
+
+    private fun syncCurrentDirectory() {
+        val directory = Os.open(current.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        try { Os.fsync(directory) } finally { Os.close(directory) }
     }
 
     fun migrateLegacy(): Int = synchronized(fileLock) {
@@ -130,6 +139,7 @@ class PrivateVault internal constructor(private val context: Context, private va
                     metadata(newMeta)
                     digest(open(File(current, "$id.data")))
                 }
+                syncCurrentDirectory()
                 if (file.delete()) sourceData.delete() else remaining++
             } catch (_: Exception) {
                 // Preserve both original files on an authentication, storage or integrity error.
