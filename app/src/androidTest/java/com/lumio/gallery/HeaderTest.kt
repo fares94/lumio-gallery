@@ -44,9 +44,9 @@ class HeaderTest {
             val header = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
             val search = searches[index].getUnclippedBoundsInRoot()
             fun checkDp(expected: Float, actual: Float) = assertEquals(expected, actual, 1f)
-            checkDp(80f, header.height.value)
-            checkDp(48f, search.width.value)
-            checkDp(48f, search.height.value)
+            checkDp(80f, (header.bottom - header.top).value)
+            checkDp(48f, (search.right - search.left).value)
+            checkDp(48f, (search.bottom - search.top).value)
             checkDp(52f, header.right.value - (search.left.value + search.right.value) / 2)
         }
     }
