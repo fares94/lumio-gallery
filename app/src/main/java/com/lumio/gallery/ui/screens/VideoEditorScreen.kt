@@ -25,6 +25,7 @@ import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.*
+import androidx.media3.transformer.Composition
 import com.lumio.gallery.data.*
 import com.lumio.gallery.ui.ScreenHeader
 import com.lumio.gallery.ui.formatDuration
