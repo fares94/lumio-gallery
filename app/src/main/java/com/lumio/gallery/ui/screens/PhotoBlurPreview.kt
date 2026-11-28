@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 internal fun PhotoBlurPreview(
     bitmap: Bitmap, edit: PhotoEdit, brushEnabled: Boolean, strength: Int, brushSize: Float,
     showBrushSize: Boolean, onStroke: (PhotoBlurStroke) -> Unit

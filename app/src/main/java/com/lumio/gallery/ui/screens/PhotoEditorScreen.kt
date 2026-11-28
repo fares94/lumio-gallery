@@ -178,7 +178,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         if (r.resultCode == Activity.RESULT_OK) imageFormats.firstOrNull { it.mime == item.mime }?.let { save(false,it,95,item.name) }
         else message = "Original unchanged"
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         ScreenHeader("Edit photo", onBack = { requestBack() }) {
             TextButton(enabled = !busy && edit != PhotoEdit(), onClick = { confirmDiscard { change(PhotoEdit()) } }) { Text("Revert") }
             TextButton(enabled = !busy && source != null, onClick = {
