@@ -114,7 +114,7 @@ fun VideoEditorScreen(item:MediaItem,onBack:()->Unit,onSaved:()->Unit) {
             cropPosition = null
         }
     }
-    if(exit)AlertDialog(onDismissRequest={exit=false},title={Text("Discard changes?")},confirmButton={TextButton(onClick=onBack){Text("Discard")}},dismissButton={TextButton(onClick={exit=false}){Text("Cancel")}})
+    if (exit) DiscardChangesDialog(onCancel = { exit = false }, onDiscard = onBack)
 }
 private fun clip(item:MediaItem,start:Long,end:Long)=ExoItem.Builder().setUri(item.uri).setClippingConfiguration(ExoItem.ClippingConfiguration.Builder().setStartPositionMs(start).setEndPositionMs(end).build()).build()
 @Composable internal fun VideoTimeline(item:MediaItem) {

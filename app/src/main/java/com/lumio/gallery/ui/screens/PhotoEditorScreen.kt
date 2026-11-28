@@ -11,12 +11,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +41,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lumio.gallery.data.*
@@ -46,7 +59,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit, onSlideshow: (List<MediaItem>, Long?) -> Unit) {
     val ctx = LocalContext.current
@@ -54,17 +69,54 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var edit by remember { mutableStateOf(PhotoEdit()) }
     val undo = remember { mutableStateListOf<PhotoEdit>() }
     val redo = remember { mutableStateListOf<PhotoEdit>() }
-    fun change(next: PhotoEdit) { if (next != edit) { undo.add(edit); if (undo.size > 40) undo.removeAt(0); redo.clear(); edit = next } }
+    fun recordHistory(before: PhotoEdit) {
+        if (before == edit) return
+        undo.add(before)
+        if (undo.size > 40) undo.removeAt(0)
+        redo.clear()
+    }
+    fun change(next: PhotoEdit) {
+        val before = edit
+        edit = next
+        recordHistory(before)
+    }
     var tab by remember { mutableStateOf("Crop") }
+    var blurSession by remember { mutableStateOf(PhotoBlur()) }
+    var brushMode by remember { mutableStateOf(false) }
+    var brushStrength by remember { mutableIntStateOf(65) }
+    var brushSize by remember { mutableFloatStateOf(.12f) }
+    var showBrushSize by remember { mutableStateOf(false) }
+    var sliderStart by remember { mutableStateOf<PhotoEdit?>(null) }
+    val focus = LocalFocusManager.current
+    fun finishSlider() {
+        sliderStart?.let(::recordHistory)
+        sliderStart = null
+    }
+    fun selectTool(tool: String) {
+        if (tool == tab) return
+        finishSlider()
+        focus.clearFocus()
+        if (tool == "Blur") blurSession = edit.blur
+        tab = tool
+    }
+    fun sliderEdit(next: PhotoEdit) {
+        if (sliderStart == null) sliderStart = edit
+        edit = next
+    }
     var source by remember { mutableStateOf<Bitmap?>(null) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val gallery by vm.items.collectAsState()
     val photos = remember(gallery) { gallery.filterNot { it.isVideo } }
-    var confirmExit by remember { mutableStateOf(false) }
+    var discardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var savedState by remember { mutableStateOf(PhotoEdit()) }
-    fun requestBack() { if (!busy) { if (edit != savedState) confirmExit=true else onBack() } }
+    fun confirmDiscard(action: () -> Unit) {
+        if (busy || discardAction != null) return
+        finishSlider()
+        if (edit != savedState) discardAction = action else action()
+    }
+    fun requestBack() { confirmDiscard(onBack) }
     BackHandler { requestBack() }
     var saveDialog by remember { mutableStateOf(false) }
     var format by remember { mutableStateOf(imageFormats.first()) }
@@ -77,12 +129,22 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var erasing by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf<List<Pair<Float,Float>>>(emptyList()) }
     LaunchedEffect(item.uri) { try { source = withContext(Dispatchers.IO) { readBitmap(ctx,item.uri,900) } } catch (_: Exception) { message = "Unable to open image" } }
-    val imageEdit = edit.copy(text = "", textPlacement = PhotoTextPlacement())
-    val preview by produceState<Bitmap?>(null, source, imageEdit) {
-        value = source?.let { bitmap -> withContext(Dispatchers.Default) { renderPhoto(bitmap, imageEdit) } }
+    val imageEdit = edit.copy(text = "", textPlacement = PhotoTextPlacement(), strokes = emptyList(), blur = PhotoBlur())
+    val showingCrop = tab == "Crop"
+    val displayEdit = if (showingCrop) imageEdit.copy(left = 0f, top = 0f, right = 1f, bottom = 1f, scale = 100) else imageEdit
+    val preview by produceState<Bitmap?>(null, source, displayEdit) {
+        value = source?.let { bitmap -> withContext(Dispatchers.Default) { renderPhotoBase(bitmap, displayEdit) } }
+    }
+    val inkLayer by produceState<Bitmap?>(null, preview?.width, preview?.height, edit.strokes, showingCrop) {
+        val bitmap = preview
+        value = if (showingCrop || bitmap == null || edit.strokes.isEmpty()) null else {
+            val strokes = edit.strokes
+            withContext(Dispatchers.Default) { renderPhotoInk(bitmap.width, bitmap.height, strokes) }
+        }
     }
     fun save(copy: Boolean, chosen: ImageFormat, chosenQuality: Int, chosenName: String) {
         if (busy) return
+        finishSlider()
         busy = true; message = "Saving…"
         val state = edit
         scope.launch {
@@ -118,14 +180,14 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         ScreenHeader("Edit photo", onBack = { requestBack() }) {
-            TextButton(enabled = !busy, onClick = { change(PhotoEdit()) }) { Text("Revert") }
+            TextButton(enabled = !busy && edit != PhotoEdit(), onClick = { confirmDiscard { change(PhotoEdit()) } }) { Text("Revert") }
             TextButton(enabled = !busy && source != null, onClick = {
                 if (imageFormats.none { it.mime == item.mime }) { message = "This format cannot be overwritten. Use Save as."; saveDialog = true }
                 else try { overwrite.launch(IntentSenderRequest.Builder(MediaStore.createWriteRequest(ctx.contentResolver,listOf(item.uri)).intentSender).build()) } catch (e: Exception) { message = "Cannot request write access" }
             }) { Text("Save") }
             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert,"More") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; tab = "Resize" })
+                    DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; selectTool("Resize") })
                     DropdownMenuItem(text = { Text("Save a copy") }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
                     DropdownMenuItem(text = { Text("Save as") }, onClick = { menu = false; saveDialog = true })
                     DropdownMenuItem(
@@ -159,57 +221,132 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
-            val b = if (tab == "Crop") source else preview
+            val b = preview
+            val textRail = if (tab == "Text") 58.dp else 0.dp
             if (b != null) {
-                val ratio = b.width.toFloat()/b.height
-                val w = minOf(maxWidth,maxHeight*ratio)
+                val ratio = b.width.toFloat() / b.height
+                val w = minOf((maxWidth - textRail).coerceAtLeast(0.dp), maxHeight * ratio)
                 val h = w/ratio
-                Box(Modifier.size(w,h)) {
-                    Image(b.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale = ContentScale.FillBounds)
-                    if (tab == "Draw") Canvas(Modifier.fillMaxSize().pointerInput(inkColor,inkWidth,opacity,erasing) {
-                        detectDragGestures(onDragStart = { active = listOf((it.x/size.width).coerceIn(0f,1f) to (it.y/size.height).coerceIn(0f,1f)) }, onDrag = { p,_ -> p.consume(); active = active + ((p.position.x/size.width).coerceIn(0f,1f) to (p.position.y/size.height).coerceIn(0f,1f)) }, onDragEnd = { if (active.size > 1) change(edit.copy(strokes=edit.strokes+InkStroke(active,inkColor.copy(alpha=opacity).toArgb(),inkWidth,erasing))); active=emptyList() }, onDragCancel = { active=emptyList() })
-                    }) { active.zipWithNext().forEach { (a,b) -> drawLine(if (erasing) Color.Gray else inkColor.copy(alpha=opacity),Offset(a.first*size.width,a.second*size.height),Offset(b.first*size.width,b.second*size.height),inkWidth*minOf(size.width,size.height),cap=androidx.compose.ui.graphics.StrokeCap.Round) } }
-                    if (tab == "Crop") CropOverlay(edit) { change(it) }
-                    if (tab != "Crop" && edit.text.isNotBlank()) {
-                        EditablePhotoText(edit, b.width, b.height, tab == "Text" && !busy,
-                            onChange = { edit = edit.copy(textPlacement = it) },
-                            onGestureFinished = { before ->
-                                if (before != edit) {
-                                    undo.add(before)
-                                    if (undo.size > 40) undo.removeAt(0)
-                                    redo.clear()
-                                }
-                            })
+                Box(Modifier.fillMaxSize().absolutePadding(left = textRail), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(w, h).semantics { contentDescription = "Photo preview" }) {
+                        if (!showingCrop && (edit.blur.hasEdits || tab == "Blur")) {
+                            PhotoBlurPreview(b, edit, tab == "Blur" && brushMode && !busy, brushStrength, brushSize,
+                                tab == "Blur" && brushMode && showBrushSize) { stroke ->
+                                change(edit.copy(blur = edit.blur.copy(strokes = edit.blur.strokes + stroke)))
+                            }
+                        } else {
+                            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                        }
+                        inkLayer?.takeUnless { showingCrop }?.let {
+                            Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                        }
+                        if (tab == "Draw") Canvas(Modifier.fillMaxSize().pointerInput(inkColor,inkWidth,opacity,erasing) {
+                            detectDragGestures(onDragStart = { active = listOf((it.x/size.width).coerceIn(0f,1f) to (it.y/size.height).coerceIn(0f,1f)) }, onDrag = { p,_ -> p.consume(); active = active + ((p.position.x/size.width).coerceIn(0f,1f) to (p.position.y/size.height).coerceIn(0f,1f)) }, onDragEnd = { if (active.size > 1) change(edit.copy(strokes=edit.strokes+InkStroke(active,inkColor.copy(alpha=opacity).toArgb(),inkWidth,erasing))); active=emptyList() }, onDragCancel = { active=emptyList() })
+                        }) { active.zipWithNext().forEach { (a,b) -> drawLine(if (erasing) Color.Gray else inkColor.copy(alpha=opacity),Offset(a.first*size.width,a.second*size.height),Offset(b.first*size.width,b.second*size.height),inkWidth*minOf(size.width,size.height),cap=androidx.compose.ui.graphics.StrokeCap.Round) } }
+                        if (tab == "Crop") CropOverlay(edit) { change(it) }
+                        if (tab != "Crop" && edit.text.isNotBlank()) {
+                            EditablePhotoText(edit, b.width, b.height, tab == "Text" && !busy,
+                                onChange = { edit = edit.copy(textPlacement = it) },
+                                onGestureFinished = ::recordHistory)
+                        }
                     }
+                }
+                if (tab == "Text") {
+                    val portraitWidth = if (edit.rotation % 180 == 0) item.width else item.height
+                    val portraitHeight = if (edit.rotation % 180 == 0) item.height else item.width
+                    val reference = minOf(
+                        portraitWidth * (edit.right - edit.left),
+                        portraitHeight * (edit.bottom - edit.top)
+                    ).takeIf { it > 0 }?.times(edit.scale / 100f) ?: minOf(b.width, b.height).toFloat()
+                    PhotoFontSizeSlider(
+                        value = edit.textPlacement.size, outputPixels = (reference * edit.textPlacement.size).roundToInt().coerceAtLeast(1),
+                        sliderHeight = minOf(184.dp, (maxHeight - 26.dp).coerceAtLeast(24.dp)),
+                        enabled = !busy, modifier = Modifier.align(AbsoluteAlignment.CenterLeft).width(textRail),
+                        onValue = { sliderEdit(edit.copy(textPlacement = edit.textPlacement.copy(size = it))) },
+                        onFinished = ::finishSlider
+                    )
                 }
             } else if (message.isEmpty()) CircularProgressIndicator()
         }
         if (message.isNotEmpty()) Text(message,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(horizontal=16.dp))
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center) {
-            TextButton(enabled=undo.isNotEmpty(),onClick={ redo.add(edit); edit=undo.removeAt(undo.lastIndex) }) { Text("Undo") }
-            TextButton(enabled=redo.isNotEmpty(),onClick={ undo.add(edit); edit=redo.removeAt(redo.lastIndex) }) { Text("Redo") }
+            TextButton(enabled=undo.isNotEmpty(),onClick={ finishSlider(); redo.add(edit); edit=undo.removeAt(undo.lastIndex) }) { Text("Undo") }
+            TextButton(enabled=redo.isNotEmpty(),onClick={ finishSlider(); if (redo.isNotEmpty()) { undo.add(edit); edit=redo.removeAt(redo.lastIndex) } }) { Text("Redo") }
         }
-        LazyRow(contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Text")) { t -> FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)}) } }
+        LazyRow(modifier = Modifier.semantics { contentDescription = "Editing tools" },
+            contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Blur","Text")) { t -> FilterChip(selected=tab==t,onClick={selectTool(t)},label={Text(t)}) } }
         Column(Modifier.fillMaxWidth().heightIn(max=215.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
             when(tab) {
                 "Crop" -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick={change(edit.copy(rotation=(edit.rotation+90)%360))}){Text("Rotate")}
-                        TextButton(onClick={change(edit.copy(mirror=!edit.mirror))}){Text("Flip")}
+                        TextButton(onClick={change(edit.rotateClockwise())}){Text("Rotate")}
+                        TextButton(onClick={change(edit.flipHorizontally())}){Text("Flip")}
                         TextButton(onClick={change(edit.copy(left=0f,top=0f,right=1f,bottom=1f))}){Text("Reset crop")}
                     }
-                    Row { listOf("1:1" to 1f,"4:3" to 4f/3f,"16:9" to 16f/9f).forEach { (label,r) -> TextButton(onClick={source?.let { b -> val aspect=b.width.toFloat()/b.height; val w=(r/aspect).coerceAtMost(1f); val h=(aspect/r).coerceAtMost(1f); change(edit.copy(left=(1-w)/2,top=(1-h)/2,right=(1+w)/2,bottom=(1+h)/2)) }}){Text(label)} } }
+                    Row { listOf("1:1" to 1f,"4:3" to 4f/3f,"16:9" to 16f/9f).forEach { (label,r) -> TextButton(onClick={source?.let { b -> val aspect=if (edit.rotation % 180 == 0) b.width.toFloat()/b.height else b.height.toFloat()/b.width; val w=(r/aspect).coerceAtMost(1f); val h=(aspect/r).coerceAtMost(1f); change(edit.copy(left=(1-w)/2,top=(1-h)/2,right=(1+w)/2,bottom=(1+h)/2)) }}){Text(label)} } }
                 }
                 "Resize" -> { Text("${edit.scale}%  ·  ${preview?.width ?: 0} × ${preview?.height ?: 0} preview"); Slider(edit.scale.toFloat(),{change(edit.copy(scale=it.toInt()))},valueRange=20f..100f,steps=3) }
                 "Filters" -> Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { TextButton(onClick={change(edit.copy(saturation=1f,contrast=1f,brightness=0f))}){Text("Original")}; TextButton(onClick={change(edit.copy(saturation=0f))}){Text("B&W")}; TextButton(onClick={change(edit.copy(saturation=1.5f,contrast=1.1f))}){Text("Vivid")} }
                 "Adjust" -> { Text("Brightness"); Slider(edit.brightness,{change(edit.copy(brightness=it))},valueRange=-100f..100f); Text("Contrast"); Slider(edit.contrast,{change(edit.copy(contrast=it))},valueRange=.4f..1.8f); Text("Saturation"); Slider(edit.saturation,{change(edit.copy(saturation=it))},valueRange=0f..2f) }
                 "Draw" -> { Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) { listOf(Color.White,Color.Red,Color.Yellow,Color.Green,Color.Cyan,Color.Blue,Color.Magenta,Color.Black).forEach { c -> Box(Modifier.size(28.dp).background(c,CircleShape).clickable{inkColor=c;erasing=false}) } }; Row { TextButton(onClick={erasing=false;opacity=1f}){Text("Pen")}; TextButton(onClick={erasing=false;opacity=.35f}){Text("Marker")}; TextButton(onClick={erasing=true}){Text("Eraser")} }; Text("Width"); Slider(inkWidth,{inkWidth=it},valueRange=.005f..0.12f); Text("Opacity"); Slider(opacity,{opacity=it},valueRange=.1f..1f) }
+                "Blur" -> {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        listOf("Whole image", "Brush").forEachIndexed { index, label ->
+                            SegmentedButton(
+                                selected = brushMode == (index == 1),
+                                onClick = { finishSlider(); brushMode = index == 1; showBrushSize = false },
+                                shape = SegmentedButtonDefaults.itemShape(index, 2),
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    val strength = if (brushMode) brushStrength else edit.blur.whole
+                    Text("Strength $strength")
+                    Slider(strength.toFloat(), { value ->
+                        if (brushMode) brushStrength = value.roundToInt()
+                        else sliderEdit(edit.copy(blur = edit.blur.copy(whole = value.roundToInt())))
+                    }, enabled = !busy, valueRange = 0f..100f, onValueChangeFinished = ::finishSlider,
+                        modifier = Modifier.semantics { contentDescription = "Blur strength" })
+                    if (brushMode) {
+                        Text("Brush size ${(brushSize * 100).roundToInt()}%")
+                        Slider(brushSize, { brushSize = it; showBrushSize = true }, valueRange = 0.01f..0.4f,
+                            enabled = !busy, onValueChangeFinished = { showBrushSize = false },
+                            modifier = Modifier.semantics { contentDescription = "Blur brush size" })
+                    }
+                    Row {
+                        TextButton(enabled = !busy && edit.blur.strokes.isNotEmpty(), onClick = {
+                            change(edit.copy(blur = edit.blur.copy(strokes = edit.blur.strokes.dropLast(1))))
+                        }) { Text("Undo stroke") }
+                        TextButton(enabled = !busy && edit.blur != blurSession, onClick = {
+                            confirmDiscard { change(edit.copy(blur = blurSession)) }
+                        }) { Text("Clear") }
+                        TextButton(enabled = !busy, onClick = { selectTool("") }) { Text("Done") }
+                    }
+                }
                 "Text" -> {
                     OutlinedTextField(edit.text, { change(edit.copy(text = it)) }, label = { Text("Text") },
                         modifier = Modifier.fillMaxWidth())
-                    Row {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PhotoTextFont.entries.forEach { font ->
+                            FilterChip(edit.textPlacement.font == font,
+                                { change(edit.copy(textPlacement = edit.textPlacement.copy(font = font))) },
+                                label = { Text(font.label) })
+                        }
+                    }
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        PhotoTextAlignment.entries.forEachIndexed { index, alignment ->
+                            SegmentedButton(
+                                selected = edit.textPlacement.alignment == alignment,
+                                onClick = { change(edit.copy(textPlacement = edit.textPlacement.copy(alignment = alignment))) },
+                                shape = SegmentedButtonDefaults.itemShape(index, PhotoTextAlignment.entries.size),
+                                label = { Text(alignment.label) }
+                            )
+                        }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
                         TextButton(onClick = { textColour = "Text color" }) { Text("Text color") }
                         TextButton(onClick = { textColour = "Text background" }) { Text("Text background") }
+                        TextButton(onClick = { selectTool("") }) { Text("Done") }
                     }
                 }
             }
@@ -227,12 +364,14 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             textColour = null
         }
     }
-    if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onBack)
+    discardAction?.let { action ->
+        DiscardChangesDialog(onCancel = { discardAction = null }, onDiscard = { discardAction = null; action() })
+    }
     if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})
 }
 
 @Composable
-private fun EditablePhotoText(
+internal fun EditablePhotoText(
     edit: PhotoEdit, width: Int, height: Int, editable: Boolean,
     onChange: (PhotoTextPlacement) -> Unit, onGestureFinished: (PhotoEdit) -> Unit
 ) {
@@ -246,7 +385,7 @@ private fun EditablePhotoText(
     val gestures = if (editable) Modifier.pointerInput(width, height) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            if (!currentOverlay.bounds.contains(down.position.x * width / size.width, down.position.y * height / size.height)) {
+            if (!currentOverlay.hit(down.position.x * width / size.width, down.position.y * height / size.height)) {
                 return@awaitEachGesture
             }
             val initial = currentEdit
@@ -260,7 +399,8 @@ private fun EditablePhotoText(
                     placement = placement.copy(
                         x = (placement.x + pan.x / size.width).coerceIn(0f, 1f),
                         y = (placement.y + pan.y / size.height).coerceIn(0f, 1f),
-                        size = (placement.size * zoom).coerceIn(.015f, .5f)
+                        size = (placement.size * zoom).coerceIn(MinimumPhotoTextSize, MaximumPhotoTextSize),
+                        angle = (placement.angle + event.calculateRotation()).mod(360f)
                     )
                     changeText(placement)
                     event.changes.forEach { it.consume() }
@@ -277,6 +417,36 @@ private fun EditablePhotoText(
             canvas.scale(size.width / width, size.height / height)
             overlay.draw(canvas)
             canvas.restore()
+        }
+    }
+}
+
+@Composable
+internal fun PhotoFontSizeSlider(
+    value: Float, outputPixels: Int, sliderHeight: Dp, enabled: Boolean, modifier: Modifier,
+    onValue: (Float) -> Unit, onFinished: () -> Unit
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("$outputPixels px", color = Color.White, style = MaterialTheme.typography.labelSmall)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Slider(
+                value = value,
+                onValueChange = onValue,
+                enabled = enabled,
+                onValueChangeFinished = onFinished,
+                valueRange = MinimumPhotoTextSize..MaximumPhotoTextSize,
+                modifier = Modifier.size(48.dp, sliderHeight)
+                    .semantics { contentDescription = "Font size"; stateDescription = "$outputPixels pixels" }
+                    .layout { measurable, constraints ->
+                        val width = constraints.maxWidth
+                        val height = constraints.maxHeight
+                        val slider = measurable.measure(Constraints.fixed(height, width))
+                        layout(width, height) {
+                            slider.place((width - slider.width) / 2, (height - slider.height) / 2)
+                        }
+                    }
+                    .rotate(-90f)
+            )
         }
     }
 }
