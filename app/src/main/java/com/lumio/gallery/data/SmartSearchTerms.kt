@@ -3,7 +3,7 @@ package com.lumio.gallery.data
 import java.text.Normalizer
 import java.util.Locale
 
-private val accents = Regex("\\p{M}+")
+private val accents = Regex("[\\p{M}\\p{Cf}]+")
 private val letterForms = Regex("[أإآٱ]")
 private val separators = Regex("[^\\p{L}\\p{N}]+")
 private val spaces = Regex("\\s+")
@@ -51,6 +51,8 @@ private val translations = mapOf(
     "document" to "وثيقه وثايق مستند مستندات documents",
     "passport" to "جواز جوازات passports",
     "civilid" to "مدنيه مدني civilid",
+    "id" to "ids",
+    "card" to "بطاقه بطاقات cards",
     "identity" to "هويه هويات",
     "licence" to "رخصه رخص license licences licenses",
     "receipt" to "ايصال ايصالات receipts",

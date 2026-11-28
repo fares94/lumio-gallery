@@ -285,19 +285,23 @@ fun MediaGrid(
     onScrollDirection: (Boolean) -> Unit = {},
     cover: MediaItem? = null,
     groupByDate: Boolean = true,
-    onDragSelect: ((MediaItem) -> Unit)? = null
+    onDragSelect: ((MediaItem) -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null
 ) {
     var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
     val groups = remember(items,groupByDate) { if(groupByDate) items.groupBy { dayOf(it.dateMs) } else mapOf(java.time.LocalDate.now() to items) }
     val state = rememberLazyGridState()
     val dragSelect by rememberUpdatedState(onDragSelect)
+    val scrollDirection by rememberUpdatedState(onScrollDirection)
     val itemMap=remember(items){items.associateBy{it.id}}
     val coroutine = rememberCoroutineScope()
     var upward by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
-    val dates = remember(groups,cover,groupByDate) { (if(cover!=null)listOf(dayOf(cover.dateMs))else emptyList())+groups.flatMap { (d,l) -> (if(groupByDate)listOf(d)else emptyList())+l.map{dayOf(it.dateMs)} } }
-    LaunchedEffect(state) { var last=0; var offset=0; snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (i,o) -> if(i!=last||o!=offset){upward=i<last||(i==last&&o<offset);onScrollDirection(!upward);visible=true;last=i;offset=o} } }
+    val dates = remember(groups, cover, groupByDate, header != null) {
+        val leading = listOfNotNull(items.firstOrNull()?.takeIf { header != null }, cover).map { dayOf(it.dateMs) }
+        leading + groups.flatMap { (d,l) -> (if(groupByDate)listOf(d)else emptyList())+l.map{dayOf(it.dateMs)} } }
+    LaunchedEffect(state) { var last=0; var offset=0; snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (i,o) -> if(i!=last||o!=offset){upward=i<last||(i==last&&o<offset);scrollDirection(!upward);visible=true;last=i;offset=o} } }
     LaunchedEffect(state.isScrollInProgress,dragging) { if(!state.isScrollInProgress&&!dragging){delay(1200);visible=false} }
     BoxWithConstraints(modifier.fillMaxSize()) {
     val gridHeight = maxHeight
@@ -312,6 +316,7 @@ fun MediaGrid(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        if (header != null) item(key = "album-header", span = { GridItemSpan(maxLineSpan) }) { header() }
         if(cover!=null) item(key="album-cover",span={GridItemSpan(maxLineSpan)}) { AsyncImage(cover.uri,null,Modifier.fillMaxWidth().height(160.dp),contentScale=ContentScale.Crop) }
         groups.forEach { (day, list) ->
             if(groupByDate) item(key = "h_$day", span = { GridItemSpan(maxLineSpan) }) {

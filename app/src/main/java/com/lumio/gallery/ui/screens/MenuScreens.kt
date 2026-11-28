@@ -54,6 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import com.lumio.gallery.R
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -82,14 +85,14 @@ fun MenuScreen(onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Un
         var settings by remember { mutableStateOf(false) }
         Spacer(Modifier.weight(1f))
         val rows = listOf(
-            Triple(Icons.Outlined.FavoriteBorder, "Favourites", { onScope("fav") }),
-            Triple(Icons.Outlined.Lock, "Private album", onPrivate),
-            Triple(Icons.Outlined.Schedule, "Recent", { onScope("recent") }),
-            Triple(Icons.Outlined.Delete, "Recycle bin", onTrash),
-            Triple(Icons.Outlined.Settings, "Settings", { settings = true }),
-            Triple(Icons.Outlined.Category, "Shot types", onShots),
-            Triple(Icons.Outlined.Videocam, "Videos", { onScope("videos") })
-        ).sortedWith(compareBy(java.text.Collator.getInstance()) { it.second })
+            Triple(Icons.Outlined.FavoriteBorder, stringResource(R.string.menu_favourites), { onScope("fav") }),
+            Triple(Icons.Outlined.Lock, stringResource(R.string.menu_private_album), onPrivate),
+            Triple(Icons.Outlined.Schedule, stringResource(R.string.menu_recent), { onScope("recent") }),
+            Triple(Icons.Outlined.Delete, stringResource(R.string.menu_recycle_bin), onTrash),
+            Triple(Icons.Outlined.Settings, stringResource(R.string.menu_settings), { settings = true }),
+            Triple(Icons.Outlined.Category, stringResource(R.string.menu_shot_types), onShots),
+            Triple(Icons.Outlined.Videocam, stringResource(R.string.menu_videos), { onScope("videos") })
+        ).sortedWith(compareBy(java.text.Collator.getInstance(LocalConfiguration.current.locales[0])) { it.second })
         rows.chunked(4).forEach { row -> Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceEvenly){row.forEach{(icon,label,action)->Column(Modifier.weight(1f).clickable(onClick=action).padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally){Surface(shape=CircleShape,color=MaterialTheme.colorScheme.surfaceContainerHigh,modifier=Modifier.size(52.dp)){Box(contentAlignment=Alignment.Center){Icon(icon,label)}};Text(label,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=6.dp))}}} }
         Spacer(Modifier.height(92.dp))
         val context = LocalContext.current

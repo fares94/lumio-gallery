@@ -1,0 +1,15 @@
+<resources>
+    <string name="menu_favourites">المفضلة</string>
+    <string name="menu_private_album">الألبوم الخاص</string>
+    <string name="menu_recent">الأخيرة</string>
+    <string name="menu_recycle_bin">سلة المحذوفات</string>
+    <string name="menu_settings">الإعدادات</string>
+    <string name="menu_shot_types">أنواع اللقطات</string>
+    <string name="menu_videos">الفيديوهات</string>
+    <string name="menu_create_gif">إنشاء GIF</string>
+    <string name="menu_details">التفاصيل</string>
+    <string name="menu_keep_screen_on">إبقاء الشاشة قيد التشغيل</string>
+    <string name="menu_open_video">فتح في مشغّل الفيديو</string>
+    <string name="menu_rename">إعادة التسمية</string>
+    <string name="menu_wallpaper">تعيين كخلفية</string>
+</resources>

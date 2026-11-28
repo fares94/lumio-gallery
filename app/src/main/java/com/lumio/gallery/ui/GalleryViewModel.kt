@@ -94,6 +94,13 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             loadSearchCache(items)
         }
     }
+    fun setLocalDate(item: MediaItem, date: Long) {
+        getApplication<Application>().getSharedPreferences("lumio_media_dates", 0)
+            .edit().putLong(item.uri.toString(), date).apply()
+        pendingIds.add(item.id)
+        queueRefresh()
+    }
+
     private val tagPrefs=app.getSharedPreferences("lumio_tags",0)
     fun tags(item:MediaItem):String=tagPrefs.getString(item.uri.toString(),"").orEmpty()
     fun setTags(item:MediaItem,tags:String){tagPrefs.edit().putString(item.uri.toString(),tags.trim()).apply();viewModelScope.launch(Dispatchers.IO){loadSearchCache(_items.value)}}

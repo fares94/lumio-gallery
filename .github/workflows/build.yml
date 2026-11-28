@@ -4,6 +4,10 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,7 +35,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release.apk
           certs=$("$signer" verify --print-certs "$apk")
           printf '%s\n' "$certs"
-          test "$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
+          test "$(printf '%s\n' "$certs" | sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: //p' | sort -u)" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
           aapt="$(dirname "$signer")/aapt"
           identity=$("$aapt" dump badging "$apk" | grep '^package:')
           printf '%s\n' "$identity"
@@ -42,7 +46,49 @@ jobs:
             echo "Release APK requests internet access"
             exit 1
           fi
+          zipalign="$(dirname "$signer")/zipalign"
+          "$zipalign" -c -P 16 4 "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: LumioGallery-release-apk
           path: app/build/outputs/apk/release/app-release.apk
+
+
+  upgrade-smoke:
+    needs: build
+    if: github.ref_name == 'work/lumio-full-update' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumioGallery-release-apk
+          path: current
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumioGallery-release-apk
+          path: previous
+          github-token: ${{ github.token }}
+          run-id: 46098129693
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the signed update over 0.5.0
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          script: |
+            adb install -g previous/app-release.apk
+            adb shell am start -W -n com.lumio.gallery/.MainActivity
+            adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.5.0'
+            adb logcat -c
+            adb install -r current/app-release.apk
+            adb shell am start -W -n com.lumio.gallery/.MainActivity
+            adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.0'
+            sleep 5
+            adb shell pidof com.lumio.gallery
+            adb logcat -d -s AndroidRuntime | tee /tmp/lumio-android-runtime.log
+            ! grep -q 'FATAL EXCEPTION' /tmp/lumio-android-runtime.log

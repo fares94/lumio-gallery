@@ -33,7 +33,7 @@ object IndexUpdates {
 private class IndexDb(context: Context) : SQLiteOpenHelper(context, "lumio_search.db", null, 2) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
-        db.execSQL("PRAGMA secure_delete=ON")
+        db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -222,10 +222,13 @@ class OfflineSearchIndex(private val context: Context) {
         IndexUpdates.changed()
     }
 
-    fun referenceHash(uri: Uri): Long = visualHash(ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
-        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        decoder.setTargetSize(9, 8)
-    })
+    fun referenceHash(uri: Uri): Long {
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSize(9, 8)
+        }
+        return try { visualHash(bitmap) } finally { bitmap.recycle() }
+    }
 
     fun forget(items: List<MediaItem>) {
         val edit = prefs.edit()
@@ -256,7 +259,13 @@ fun visualHash(bitmap: Bitmap): Long {
     return bits
 }
 
+private val searchDateFormats = listOf(Locale.ENGLISH, Locale("ar")).flatMap { locale ->
+    listOf("EEEE", "MMMM", "MMM", "yyyy-MM-dd", "d/M/yyyy", "d MMMM yyyy")
+        .map { DateTimeFormatter.ofPattern(it, locale) }
+}
+
 fun matchesSearch(item: MediaItem, record: SearchRecord?, query: String, favorite: Boolean): Boolean {
+    if (query.isBlank()) return true
     val date = Instant.ofEpochMilli(item.dateMs).atZone(ZoneId.systemDefault()).toLocalDate()
     val today = LocalDate.now()
     val text = buildString {
@@ -265,7 +274,7 @@ fun matchesSearch(item: MediaItem, record: SearchRecord?, query: String, favorit
         if (favorite) append("favorite favourites ")
         if (date == today) append("today ")
         if (date == today.minusDays(1)) append("yesterday ")
-        for (locale in listOf(Locale.ENGLISH, Locale("ar"))) for (pattern in listOf("EEEE", "MMMM", "MMM", "yyyy-MM-dd", "d/M/yyyy", "d MMMM yyyy")) append(date.format(DateTimeFormatter.ofPattern(pattern, locale)) + " ")
+        for (format in searchDateFormats) append(date.format(format)).append(' ')
         append(record?.text.orEmpty())
     }
     return containsSearchTerms(text, query)

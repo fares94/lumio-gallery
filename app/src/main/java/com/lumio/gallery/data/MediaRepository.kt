@@ -10,6 +10,8 @@ import android.provider.MediaStore.MediaColumns
 
 class MediaRepository(private val ctx: Context) {
 
+    private val dateEdits = ctx.getSharedPreferences("lumio_media_dates", Context.MODE_PRIVATE)
+
     private val projection = arrayOf(
         FileColumns._ID,
         MediaColumns.DISPLAY_NAME,
@@ -72,11 +74,12 @@ class MediaRepository(private val ctx: Context) {
                 val added = c.getLong(iAdded)
                 val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val uri = ContentUris.withAppendedId(base, id)
                 out += MediaItem(
                     id = id,
-                    uri = ContentUris.withAppendedId(base, id),
+                    uri = uri,
                     name = c.getString(iName) ?: "",
-                    dateMs = if (taken > 0) taken else added * 1000L,
+                    dateMs = dateEdits.getLong(uri.toString(), if (taken > 0) taken else added * 1000L),
                     isVideo = video,
                     mime = c.getString(iMime) ?: "",
                     bucketId = c.getLong(iBucket),

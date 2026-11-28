@@ -118,6 +118,26 @@ fun ScopeScreen(
     }
     val chosen = list.filter { it.id in selected }
 
+    val scrollAlbumHeader = !isTab && !selecting && !searching && list.isNotEmpty()
+    val albumHeader: @Composable () -> Unit = {
+        ScreenHeader(
+            title = album?.name ?: scopeTitle(scope, items),
+            subtitle = "${list.size} items",
+            onBack = if (isTab) null else onBack
+        ) {
+            if (album?.kind == "album") IconButton(onClick = { adding = true; addIds = emptySet() }) { Icon(Icons.Outlined.Add, "Add items") }
+            IconButton(onClick = { if(isTab)onSearch() else {searching=!searching;if(!searching)localQuery=""} }) { Icon(Icons.Outlined.Search, "Search") }
+            if(!isTab) Box { IconButton(onClick={options=true}){Icon(Icons.Outlined.MoreVert,"Album options")};DropdownMenu(options,{options=false}) {
+                if(album?.kind=="album")DropdownMenuItem(text={Text("Add items")},onClick={options=false;adding=true;addIds=emptySet()})
+                DropdownMenuItem(text={Text("Album settings")},onClick={options=false;sortDialog=true})
+                DropdownMenuItem(text={Text("Create")},onClick={options=false;selecting=true;selected=list.map{it.id}.toSet();creating=true})
+                DropdownMenuItem(text={Text("Select")},onClick={options=false;selecting=true})
+                DropdownMenuItem(text={Text("Sort")},onClick={options=false;sortDialog=true})
+                DropdownMenuItem(text={Text("Start slideshow")},onClick={options=false;slideshow=true})
+            } }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             if (selecting) {
@@ -130,22 +150,7 @@ fun ScopeScreen(
                     onCancel = { exitSelection() }
                 )
             } else {
-                ScreenHeader(
-                    title = album?.name ?: scopeTitle(scope, items),
-                    subtitle = "${list.size} items",
-                    onBack = if (isTab) null else onBack
-                ) {
-                    if (album?.kind == "album") IconButton(onClick = { adding = true; addIds = emptySet() }) { Icon(Icons.Outlined.Add, "Add items") }
-                    IconButton(onClick = { if(isTab)onSearch() else {searching=!searching;if(!searching)localQuery=""} }) { Icon(Icons.Outlined.Search, "Search") }
-                    if(!isTab) Box { IconButton(onClick={options=true}){Icon(Icons.Outlined.MoreVert,"Album options")};DropdownMenu(options,{options=false}) {
-                        if(album?.kind=="album")DropdownMenuItem(text={Text("Add items")},onClick={options=false;adding=true;addIds=emptySet()})
-                        DropdownMenuItem(text={Text("Album settings")},onClick={options=false;sortDialog=true})
-                        DropdownMenuItem(text={Text("Create")},onClick={options=false;selecting=true;selected=list.map{it.id}.toSet();creating=true})
-                        DropdownMenuItem(text={Text("Select")},onClick={options=false;selecting=true})
-                        DropdownMenuItem(text={Text("Sort")},onClick={options=false;sortDialog=true})
-                        DropdownMenuItem(text={Text("Start slideshow")},onClick={options=false;slideshow=true})
-                    } }
-                }
+                if (!scrollAlbumHeader) albumHeader()
                 if(searching) OutlinedTextField(localQuery,{localQuery=it},modifier=Modifier.fillMaxWidth().padding(12.dp),placeholder={Text("Search this album")},singleLine=true)
                 if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
             }
@@ -164,7 +169,8 @@ fun ScopeScreen(
                     onScrollDirection = { if(isTab && !selecting) setNavHidden(it) },
                     cover=if(!isTab&&!searching&&!selecting)list.firstOrNull()else null,
                     groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
-                    onDragSelect={selecting=true;selected=selected+it.id}
+                    onDragSelect={selecting=true;selected=selected+it.id},
+                    header = if (scrollAlbumHeader) albumHeader else null
                 )
             }
         }

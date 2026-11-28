@@ -24,7 +24,7 @@ import kotlin.math.sqrt
 internal data class IndexedFace(val bounds: RectF, val embedding: FloatArray)
 
 internal class SmartModels(private val context: Context) : AutoCloseable {
-    private val environment = OrtEnvironment.getEnvironment()
+    private val environment = OrtEnvironment.getEnvironment().apply { runCatching { setTelemetry(false) } }
     private val classifier = lazy { session("objects.onnx") }
     private val detector = lazy { session("detect.onnx") }
     private val embedder = lazy { session("faces.onnx") }
@@ -52,7 +52,7 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
                 recycle()
                 error("Could not initialize on-device OCR")
             }
-            setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
         }
     }
 
