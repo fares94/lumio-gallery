@@ -75,6 +75,7 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
     val contentHeight = height - 2 * margin
 
     fun dividerX() = margin + contentWidth * draft.split
+    fun verticalHandleY() = (dividerY(0) + dividerY(1)) / 2
     fun dividerY(row: Int) = margin + contentHeight * (draft.rowCuts[row] ?: row.toFloat() / rows)
 
     fun tile(index: Int): RectF {
@@ -129,6 +130,8 @@ internal fun drawCollage(
     val draft = geometry.draft
     val bounds = RectF(0f, 0f, geometry.width, geometry.height)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    canvas.save()
+    canvas.clipRect(bounds)
     if (draft.background == CollageBackground.SOLID) canvas.drawColor(draft.backgroundColor)
     background?.let { drawCrop(canvas, it, bounds, paint) }
     val content = RectF(bounds).apply { inset(geometry.margin, geometry.margin) }
@@ -171,11 +174,12 @@ internal fun drawCollage(
     if (selected != null && draft.layout == CollageLayout.SPLIT) {
         paint.color = accent
         val handle = geometry.unit / 72
-        if (geometry.columns == 2) canvas.drawCircle(geometry.dividerX(), geometry.height / 2, handle, paint)
+        if (geometry.columns == 2) canvas.drawCircle(geometry.dividerX(), geometry.verticalHandleY(), handle, paint)
         for (row in 1 until geometry.rows) {
             canvas.drawCircle(geometry.width / 2, geometry.dividerY(row), handle, paint)
         }
     }
+    canvas.restore()
 }
 
 internal fun loadCollageBackground(context: Context, draft: CollageDraft, cap: Int): Bitmap? {

@@ -21,7 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.autoMirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.BorderAll
 import androidx.compose.material.icons.outlined.GridView
@@ -200,11 +200,11 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                         val y = down.position.y
                                         val split = currentDraft.layout == CollageLayout.SPLIT
                                         val handle = 18.dp.toPx()
-                                        val row = if (split && abs(x - geometry.width / 2) <= handle)
+                                        val divider = split && geometry.columns == 2 &&
+                                            abs(x - geometry.dividerX()) <= handle && abs(y - geometry.verticalHandleY()) <= handle
+                                        val row = if (split && !divider && abs(x - geometry.width / 2) <= handle)
                                             (1 until geometry.rows).minByOrNull { abs(y - geometry.dividerY(it)) }
                                                 ?.takeIf { abs(y - geometry.dividerY(it)) <= handle } else null
-                                        val divider = split && geometry.columns == 2 && row == null &&
-                                            abs(x - geometry.dividerX()) <= handle && abs(y - geometry.height / 2) <= handle
                                         val photoIndex = geometry.hit(x, y)
                                         val id = photoIndex?.let { geometry.draft.photos[it].id }
                                         var movement = Offset.Zero
