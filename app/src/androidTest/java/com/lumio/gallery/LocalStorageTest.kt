@@ -80,6 +80,27 @@ class LocalStorageTest {
             assertEquals(600, person.faces.size)
             assertEquals(4000, index.pending(items).size)
         }
+        val moved = items.first().copy(bucketName = "Download", relativePath = "Download/")
+        val updated = listOf(moved) + items.drop(1)
+        OfflineSearchIndex(context).useIndex { index ->
+            index.pruneOutsideScope(updated)
+            assertEquals(599, index.people(updated).single().faces.size)
+            assertEquals("Fixture name", index.people(updated).single().name)
+            assertEquals(1, index.recordFailure(items[230]))
+        }
+        OfflineSearchIndex(context).useIndex { index ->
+            assertEquals(2, index.recordFailure(items[230]))
+            assertFalse(index.pending(updated).any { it.id == 231L || it.id == moved.id })
+            assertEquals(3999, index.progress(updated).total)
+            assertEquals(1, index.progress(updated).skipped)
+            assertTrue(index.pending(listOf(items[230].copy(modifiedSeconds = 21L))).isNotEmpty())
+        }
+        SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { database ->
+            database.rawQuery("SELECT count(*) FROM records", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(3999, it.getInt(0))
+            }
+        }
         assertFalse(previousOcr.exists())
         val dbBytes = file.readBytes().decodeToString()
         assertFalse(dbBytes.contains("fixture OCR text"))

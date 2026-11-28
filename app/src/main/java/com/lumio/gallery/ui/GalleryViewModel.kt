@@ -22,6 +22,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.lumio.gallery.data.IndexWorker
+import com.lumio.gallery.data.IndexProgress
+import com.lumio.gallery.data.isIndexable
+import com.lumio.gallery.data.containsSearchTerms
 import com.lumio.gallery.data.IndexUpdates
 import com.lumio.gallery.data.TrashWorker
 import kotlinx.coroutines.flow.sample
@@ -55,7 +58,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun setEssentialAlbums(ids: Set<String>) { _essentialAlbums.value = ids; albumStore.setEssentials(ids) }
     fun albumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> {
         if(scope=="similar_time") return items.filterNot{it.isVideo}.groupBy{it.bucketId to it.name.substringBeforeLast('.').replace(Regex("\\d+"),"#")}.values.flatMap{group->val ordered=group.sortedBy{it.dateMs};ordered.filterIndexed{i,m->(i>0&&m.dateMs-ordered[i-1].dateMs<=3000)||(i<ordered.lastIndex&&ordered[i+1].dateMs-m.dateMs<=3000)}}.sortedByDescending{it.dateMs}
-        if (scope == "duplicates") return items.filter { records[it.id]?.exactHash?.isNotEmpty() == true }.groupBy { records[it.id]!!.exactHash }.values.flatMap { it.drop(1) }
+        if (scope == "duplicates") return items.filter { it.isIndexable() && records[it.id]?.exactHash?.isNotEmpty() == true }.groupBy { records[it.id]!!.exactHash }.values.flatMap { it.drop(1) }
+        if (scope == "documents") return items.filter {
+            it.isIndexable() && records[it.id]?.text?.let { words -> containsSearchTerms(words, "document") } == true
+        }
         val album = albums.firstOrNull { it.id == scope } ?: return scopeItems(scope, items, favs)
         return when (album.kind) {
             "auto" -> items.filter { matchesSearch(it, records[it.id], album.query, it.id in favs) }
@@ -83,8 +89,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _searchRecords = MutableStateFlow<Map<Long, SearchRecord>>(emptyMap())
     val searchRecords = _searchRecords.asStateFlow()
-    private val _indexProgress = MutableStateFlow(0)
-    val indexProgress = _indexProgress.asStateFlow()
+    private val _indexProgress = MutableStateFlow(IndexProgress())
+    internal val indexProgress = _indexProgress.asStateFlow()
     private var indexJob: Job? = null
 
     private fun indexPhotos(items: List<MediaItem>) {
@@ -116,8 +122,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     val people = _people.asStateFlow()
 
     private fun loadSearchCache(items: List<MediaItem>) {
-        val pending = try { searchIndex.pending(items) } catch (_: Exception) { return }
-        if (items == _items.value) _indexProgress.value = items.size - pending.size
+        val progress = try { searchIndex.progress(items) } catch (_: Exception) { return }
+        if (items == _items.value) _indexProgress.value = progress
         val records = try { searchIndex.snapshot(items) } catch (_: Exception) { return }
         val tags = try { tagStore.snapshot(items) } catch (_: Exception) { emptyMap() }
         tagValues.value = tags
@@ -284,6 +290,7 @@ fun scopeItems(scope: String, items: List<MediaItem>, favs: Set<Long>): List<Med
 fun scopeTitle(scope: String, items: List<MediaItem>): String = when {
     scope == "similar_time" -> "Similar by name and time"
     scope == "duplicates" -> "Duplicate photos"
+    scope == "documents" -> "Documents"
     scope == "all" -> "Pictures"
     scope == "recent" -> "Recent"
     scope == "fav" -> "Favourites"

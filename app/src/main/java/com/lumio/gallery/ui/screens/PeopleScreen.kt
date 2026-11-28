@@ -20,6 +20,7 @@ import com.lumio.gallery.data.PersonFace
 import com.lumio.gallery.data.containsSearchTerms
 import com.lumio.gallery.data.readBitmap
 import com.lumio.gallery.ui.EmptyState
+import com.lumio.gallery.data.INDEX_SCOPE_NOTICE
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.ScreenHeader
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,7 @@ fun PeopleScreen(
     var correcting by remember { mutableStateOf<PersonFace?>(null) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        ScreenHeader(if (personId == null) "People" else person?.name?.ifBlank { "Unnamed person" } ?: "Person", onBack = onBack)
+        ScreenHeader(if (personId == null) "People" else person?.name?.ifBlank { "Unnamed person" } ?: "Person", INDEX_SCOPE_NOTICE, onBack)
         if (personId == null) {
             OutlinedTextField(
                 query, { query = it }, singleLine = true, label = { Text("Search names") },

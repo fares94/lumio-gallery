@@ -33,7 +33,7 @@ object IndexUpdates {
     fun changed() = revision.update { it + 1 }
 }
 
-private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 3) {
+private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 4) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
@@ -42,6 +42,12 @@ private class IndexDb(private val context: Context, private val encryption: Inde
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         if (db.isReadOnly) return
+        compactIfNeeded(db)
+    }
+
+    fun compactAfterPruning(db: SQLiteDatabase) = compactIfNeeded(db)
+
+    private fun compactIfNeeded(db: SQLiteDatabase) {
         synchronized(IndexDb::class.java) {
             val prefs = context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
             if (prefs.getBoolean("compacted", false)) return
@@ -58,10 +64,15 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         }
     }
 
+    private fun createFailures(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE index_failures (uri TEXT PRIMARY KEY, version TEXT NOT NULL, count INTEGER NOT NULL)")
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE records (k TEXT PRIMARY KEY, uri TEXT NOT NULL, words TEXT NOT NULL, hash INTEGER, exact TEXT NOT NULL, smart INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX uri_idx ON records(uri)")
         createPeopleTables(db)
+        createFailures(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -70,6 +81,7 @@ private class IndexDb(private val context: Context, private val encryption: Inde
             createPeopleTables(db)
         }
         if (oldVersion < 3) migrateEncryptedIndex(db, encryption)
+        if (oldVersion < 4) createFailures(db)
     }
 }
 
@@ -109,23 +121,103 @@ class OfflineSearchIndex(private val context: Context) {
 
     fun snapshot(items: List<MediaItem>): Map<Long, SearchRecord> {
         prefs
-        val byKey = items.associateBy(::key)
+        val byKey = items.filter { it.isIndexable() }.associateBy(::key)
         val result = HashMap<Long, SearchRecord>()
         db.readableDatabase.query("records", arrayOf("k", "words", "hash", "exact"), null, null, null, null, null).use { c ->
             while (c.moveToNext()) byKey[c.getString(0)]?.let {
                 result[it.id] = readRecord(c, 1)
             }
         }
-        for (item in items) if (item.id !in result) legacy(item)?.let { result[item.id] = it }
+        for (item in byKey.values) if (item.id !in result) legacy(item)?.let { result[item.id] = it }
         return result
     }
 
-    internal fun pending(items: List<MediaItem>): List<MediaItem> {
-        val finished = HashSet<String>()
+    private fun failureVersion(item: MediaItem) = encryption.lookup("failure-version", "${item.size}:${item.modifiedSeconds}")
+    private fun finishedKeys(): Set<String> = buildSet {
         db.readableDatabase.rawQuery("SELECT k FROM records WHERE smart=1", null).use {
-            while (it.moveToNext()) finished.add(it.getString(0))
+            while (it.moveToNext()) add(it.getString(0))
         }
-        return items.filter { key(it) !in finished }
+    }
+
+    private fun skippedVersions(): Map<String, String> = buildMap {
+        db.readableDatabase.rawQuery("SELECT uri, version FROM index_failures WHERE count >= $INDEX_FAILURE_LIMIT", null).use {
+            while (it.moveToNext()) put(it.getString(0), it.getString(1))
+        }
+    }
+
+    internal fun pending(items: List<MediaItem>): List<MediaItem> {
+        val finished = finishedKeys()
+        val skipped = skippedVersions()
+        return items.filter { it.isIndexable() && key(it) !in finished && skipped[uriKey(it)] != failureVersion(it) }
+    }
+
+    internal fun progress(items: List<MediaItem>): IndexProgress {
+        val finished = finishedKeys()
+        val skipped = skippedVersions()
+        var indexed = 0
+        var blocked = 0
+        var total = 0
+        for (item in items) {
+            if (!item.isIndexable()) continue
+            total++
+            if (key(item) in finished) indexed++
+            else if (skipped[uriKey(item)] == failureVersion(item)) blocked++
+        }
+        return IndexProgress(indexed, total, blocked)
+    }
+
+    internal fun recordFailure(item: MediaItem): Int {
+        val database = db.writableDatabase
+        val uri = uriKey(item)
+        val version = failureVersion(item)
+        val previous = database.rawQuery(
+            "SELECT count FROM index_failures WHERE uri=? AND version=?", arrayOf(uri, version)
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        val count = (previous + 1).coerceAtMost(INDEX_FAILURE_LIMIT)
+        database.insertWithOnConflict("index_failures", null, ContentValues().apply {
+            put("uri", uri); put("version", version); put("count", count)
+        }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
+        IndexUpdates.changed()
+        return count
+    }
+
+    internal fun clearFailure(item: MediaItem) {
+        db.writableDatabase.delete("index_failures", "uri=?", arrayOf(uriKey(item)))
+    }
+
+    internal fun pruneOutsideScope(items: List<MediaItem>) {
+        val outsideItems = items.filterNot { it.isIndexable() }
+        val database = db.writableDatabase
+        val indexed = buildSet {
+            database.rawQuery("SELECT uri FROM records UNION SELECT uri FROM index_failures", null).use {
+                while (it.moveToNext()) add(it.getString(0))
+            }
+        }
+        val outside = outsideItems.map(::uriKey).filter(indexed::contains).distinct()
+        val legacyEdit = prefs.edit()
+        for (item in outsideItems) {
+            legacyEdit.remove(encryption.lookup("legacy", "${item.uri}:${item.dateMs}:${item.size}"))
+        }
+        legacyEdit.apply()
+        if (outside.isEmpty()) return
+        database.beginTransaction()
+        try {
+            for (part in outside.chunked(200)) {
+                val where = part.joinToString(",", "uri IN (", ")") { "?" }
+                val args = part.toTypedArray()
+                database.delete("records", where, args)
+                database.delete("index_failures", where, args)
+            }
+            deleteEmptyPeople(database)
+            check(context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
+                .edit().putBoolean("compacted", false).commit())
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+        faceEdits.incrementAndGet()
+        IndexUpdates.changed()
+        db.compactAfterPruning(database)
     }
 
     private fun legacy(item: MediaItem): SearchRecord? = prefs.getString(
@@ -137,6 +229,7 @@ class OfflineSearchIndex(private val context: Context) {
     ).use { c -> if (c.moveToFirst()) readRecord(c, 0) to c.getInt(3) else null }
 
     internal suspend fun index(item: MediaItem, models: SmartModels): Boolean {
+        if (!item.isIndexable()) return false
         val cached = cached(item)
         val old = cached?.first ?: legacy(item)
         val rebuildVisualOnly = cached?.second == 2
@@ -194,20 +287,18 @@ class OfflineSearchIndex(private val context: Context) {
                 IndexUpdates.changed()
                 return true
             }
-            val bitmap = runCatching { readBitmap(context, item.uri, 1500) }.getOrNull()
-            if (bitmap != null) {
-                try {
-                    if (hash == null) hash = visualHash(bitmap)
-                    checkCharging()
-                    if (!rebuildVisualOnly) faces = models.faces(bitmap)
-                    val portrait = if (!rebuildVisualOnly) faces.isNotEmpty() else db.readableDatabase.rawQuery(
-                        "SELECT 1 FROM faces WHERE media_key=? LIMIT 1", arrayOf(currentKey)
-                    ).use { it.moveToFirst() }
-                    checkCharging()
-                    words.add(models.classify(bitmap, portrait))
-                } finally {
-                    bitmap.recycle()
-                }
+            val bitmap = readBitmap(context, item.uri, 1500)
+            try {
+                if (hash == null) hash = visualHash(bitmap)
+                checkCharging()
+                if (!rebuildVisualOnly) faces = models.faces(bitmap)
+                val portrait = if (!rebuildVisualOnly) faces.isNotEmpty() else db.readableDatabase.rawQuery(
+                    "SELECT 1 FROM faces WHERE media_key=? LIMIT 1", arrayOf(currentKey)
+                ).use { it.moveToFirst() }
+                checkCharging()
+                words.add(models.classify(bitmap, portrait))
+            } finally {
+                bitmap.recycle()
             }
         }
         checkCharging()
@@ -240,14 +331,16 @@ class OfflineSearchIndex(private val context: Context) {
     }
 
     private fun stillAvailable(item: MediaItem): Boolean = runCatching {
-        val columns = arrayOf(MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DATE_MODIFIED)
+        val columns = arrayOf(MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
         context.contentResolver.query(item.uri, columns, null, null, null)?.use {
-            it.moveToFirst() && it.getInt(0) == 0 && it.getLong(1) == item.modifiedSeconds
+            it.moveToFirst() && it.getInt(0) == 0 && it.getLong(1) == item.modifiedSeconds &&
+                isIndexable(it.getString(2).orEmpty(), it.getString(3).orEmpty(), item.isVideo)
         } == true
     }.getOrDefault(false)
 
     fun people(items: List<MediaItem>): List<Person> {
-        val byKey = items.associateBy(::key)
+        val byKey = items.filter { it.isIndexable() }.associateBy(::key)
         val faces = linkedMapOf<Long, Pair<String, MutableList<PersonFace>>>()
         db.readableDatabase.rawQuery("""
             SELECT p.id, p.name, f.id, f.media_key, f.embedding
@@ -301,6 +394,7 @@ class OfflineSearchIndex(private val context: Context) {
         try {
             for (item in items) {
                 database.delete("records", "uri=?", arrayOf(uriKey(item)))
+                database.delete("index_failures", "uri=?", arrayOf(uriKey(item)))
                 edit.remove(encryption.lookup("legacy", "${item.uri}:${item.dateMs}:${item.size}"))
             }
             deleteEmptyPeople(database)
