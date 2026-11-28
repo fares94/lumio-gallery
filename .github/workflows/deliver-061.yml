@@ -1,0 +1,65 @@
+name: Deliver verified Lumio 0.6.1
+
+on:
+  push:
+    branches: [work/lumio-0.6.1-delivery]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: 3a101df75bac0254ce012c4a4d7d3e2209fd363b
+      BUILD_RUN: 46132775720
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Confirm the exact build and Android tests passed
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.head_sha + " " + .conclusion')
+          test "$result" = "$RELEASE_SHA success"
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumioGallery-release-apk
+          path: delivery
+          github-token: ${{ github.token }}
+          run-id: 46132775720
+      - name: Attach and verify the APK
+        run: |
+          set -euo pipefail
+          apk=delivery/LumioGallery-0.6.1.apk
+          mv delivery/app-release.apk "$apk"
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          permissions=$("$aapt" dump permissions "$apk")
+          if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then
+            echo "APK contains INTERNET permission"
+            exit 1
+          fi
+          entries=$(unzip -Z1 "$apk")
+          if grep -Ei 'tesseract|traineddata|tessdata|libleptonica' <<<"$entries"; then
+            exit 1
+          fi
+          echo "APK permission and removed-library checks passed"
+          digest="sha256:$(sha256sum "$apk" | cut -d' ' -f1)"
+          gh release create v0.6.1 "$apk" --repo "$GITHUB_REPOSITORY" --draft --target "$RELEASE_SHA" \
+            --title "Lumio Gallery 0.6.1" --notes-file .github/lumio-0.6.1-release.md
+          gh api "repos/$GITHUB_REPOSITORY/releases" | jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
+            'any(.[]; .tag_name == "v0.6.1" and .draft and .target_commitish == $sha and any(.assets[]; .name == "LumioGallery-0.6.1.apk" and .state == "uploaded" and .digest == $digest))'
+      - name: Fast-forward main to the independently tested commit
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$current" != "$RELEASE_SHA" ]]; then
+            git fetch --no-tags origin "$current"
+            git merge-base --is-ancestor "$current" "$RELEASE_SHA"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$RELEASE_SHA" -F force=false --jq '.object.sha'
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$RELEASE_SHA"
+      - name: Publish the verified release
+        run: gh release edit v0.6.1 --repo "$GITHUB_REPOSITORY" --draft=false

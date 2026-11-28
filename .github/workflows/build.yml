@@ -2,6 +2,7 @@ name: Build APK
 
 on:
   push:
+    branches-ignore: [work/lumio-0.6.1-delivery]
   workflow_dispatch:
 
 permissions:
