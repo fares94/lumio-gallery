@@ -63,7 +63,7 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
         environment.createSession(model, options)
     }
 
-    private fun <T> run(
+    private suspend fun <T> run(
         session: OrtSession,
         image: Bitmap,
         bgr: Boolean = false,
@@ -86,11 +86,23 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
         }
         val shape = longArrayOf(1, 3, image.height.toLong(), image.width.toLong())
         return OnnxTensor.createTensor(environment, FloatBuffer.wrap(input), shape).use { tensor ->
-            session.run(mapOf(session.inputNames.single() to tensor)).use(read)
+            OrtSession.RunOptions().use { options ->
+                suspendCancellableCoroutine { continuation ->
+                    continuation.invokeOnCancellation { runCatching { options.setTerminate(true) } }
+                    if (continuation.isActive) {
+                        try {
+                            val result = session.run(mapOf(session.inputNames.single() to tensor), options).use(read)
+                            continuation.resume(result)
+                        } catch (e: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
+                        }
+                    }
+                }
+            }
         }
     }
 
-    fun classify(source: Bitmap): String {
+    suspend fun classify(source: Bitmap): String {
         val center = minOf(source.width, source.height)
         val left = (source.width - center) / 2
         val top = (source.height - center) / 2
@@ -117,18 +129,22 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
             try {
                 if (continuation.isActive) {
                     api.setImage(source)
-                    val text = api.getUTF8Text().orEmpty().trim()
-                    continuation.resume(if (api.meanConfidence() >= 40) text.take(12000) else "")
+                    // Recognition with a progress monitor can be stopped by WorkManager.
+                    api.getHOCRText(0)
+                    if (continuation.isActive) {
+                        val text = api.getUTF8Text().orEmpty().trim()
+                        continuation.resume(if (api.meanConfidence() >= 40) text.take(12000) else "")
+                    }
                 }
             } catch (e: Exception) {
-                continuation.resumeWithException(e)
+                if (continuation.isActive) continuation.resumeWithException(e)
             } finally {
                 api.clear()
             }
         }
     }
 
-    fun faces(source: Bitmap): List<IndexedFace> {
+    suspend fun faces(source: Bitmap): List<IndexedFace> {
         val size = 640
         val scale = size.toFloat() / maxOf(source.width, source.height)
         val width = (source.width * scale).coerceAtLeast(1f)
