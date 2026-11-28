@@ -7,13 +7,32 @@ internal fun faceSimilarity(a: FloatArray, b: FloatArray): Float {
     return score.takeIf { it.isFinite() } ?: -1f
 }
 
+private object FaceConfidence {
+    const val AUTO_PEAK = .53f
+    const val SUPPORTED_PEAK = .45f
+    const val SECOND_SAMPLE = .39f
+    const val MARGIN = .045f
+    const val MEDIUM_PEAK = .37f
+    const val REPEATED_PEAK = .82f
+    const val REPEATED_SECOND = .60f
+    const val SUGGESTION_LIMIT = 3
+}
+
+internal data class FaceDecision(val person: Long?, val suggestions: List<Long> = emptyList())
+
 internal fun matchPerson(
     vector: FloatArray, representatives: Map<Long, List<FloatArray>>, used: Set<Long>,
     allowRepeatedIdentity: Boolean = false
-): Long? {
+): Long? = decideFaceMatch(vector, representatives, used, allowRepeatedIdentity).person
+
+internal fun decideFaceMatch(
+    vector: FloatArray, representatives: Map<Long, List<FloatArray>>, used: Set<Long>,
+    allowRepeatedIdentity: Boolean = false
+): FaceDecision {
     var winner: Long? = null
     var best = -1f
     var other = -1f
+    val suggestions = mutableListOf<Pair<Long, Float>>()
     for ((id, samples) in representatives) {
         val alreadyInPhoto = id in used
         if (alreadyInPhoto && !allowRepeatedIdentity) continue
@@ -28,9 +47,16 @@ internal fun matchPerson(
                 second = similarity
             }
         }
-        if (alreadyInPhoto && (peak < 0.82f || second < 0.60f)) continue
-        if (peak < 0.53f && (peak < 0.45f || second < 0.39f)) continue
-        val score = if (second >= 0.39f) 0.8f * peak + 0.2f * second else peak
+        if (alreadyInPhoto && (peak < FaceConfidence.REPEATED_PEAK || second < FaceConfidence.REPEATED_SECOND)) continue
+        val score = if (second >= FaceConfidence.SECOND_SAMPLE) .8f * peak + .2f * second else peak
+        if (!alreadyInPhoto && peak >= FaceConfidence.MEDIUM_PEAK) {
+            val position = suggestions.indexOfFirst { score > it.second }.let { if (it < 0) suggestions.size else it }
+            if (position < FaceConfidence.SUGGESTION_LIMIT) {
+                suggestions.add(position, id to score)
+                if (suggestions.size > FaceConfidence.SUGGESTION_LIMIT) suggestions.removeAt(suggestions.lastIndex)
+            }
+        }
+        if (peak < FaceConfidence.AUTO_PEAK && (peak < FaceConfidence.SUPPORTED_PEAK || second < FaceConfidence.SECOND_SAMPLE)) continue
         if (score > best) {
             other = best
             best = score
@@ -39,7 +65,8 @@ internal fun matchPerson(
             other = score
         }
     }
-    return winner.takeIf { best - other >= 0.045f }
+    val confident = winner?.takeIf { best - other >= FaceConfidence.MARGIN }
+    return FaceDecision(confident, if (confident == null) suggestions.map { it.first } else emptyList())
 }
 
 internal fun groupMatchScore(

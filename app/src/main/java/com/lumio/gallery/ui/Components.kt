@@ -288,7 +288,7 @@ fun MediaGrid(
     val state = rememberLazyGridState()
     val dragSelect by rememberUpdatedState(onDragSelect)
     val scrollDirection by rememberUpdatedState(onScrollDirection)
-    val displayedIds = remember(items) { items.map { it.id } }
+    val displayedIds = remember(groups) { groups.values.flatMap { group -> group.map { it.id } } }
     val currentSelection by rememberUpdatedState(selected)
     val coroutine = rememberCoroutineScope()
     var upward by remember { mutableStateOf(false) }

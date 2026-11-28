@@ -130,6 +130,17 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     }
     private val _people = MutableStateFlow<List<Person>>(emptyList())
     val people = _people.asStateFlow()
+    private val _suggestionCount = MutableStateFlow(0)
+    val suggestionCount = _suggestionCount.asStateFlow()
+
+    internal suspend fun peopleSuggestions(after: Long) = withContext(Dispatchers.IO) {
+        searchIndex.peopleSuggestions(_items.value, after)
+    }
+
+    internal suspend fun answerSuggestion(face: Long, person: Long, yes: Boolean) = withContext(Dispatchers.IO) {
+        searchIndex.answerSuggestion(face, person, yes)
+        loadSearchCache(_items.value)
+    }
 
     private fun loadSearchCache(items: List<MediaItem>) {
         val progress = try { searchIndex.progress(items) } catch (_: Exception) { return }
@@ -143,6 +154,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             for (face in person.faces) names.getOrPut(face.item.id) { mutableSetOf() }.add(person.name)
         }
         _people.value = people
+        _suggestionCount.value = try { searchIndex.suggestionCount(items) } catch (_: Exception) { 0 }
         _searchRecords.value = items.mapNotNull { item ->
             val record = records[item.id]
             val extra = (listOf(tags[item.id].orEmpty()) + names[item.id].orEmpty()).filter { it.isNotBlank() }

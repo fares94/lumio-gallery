@@ -27,7 +27,7 @@ internal fun createPeopleTables(db: SQLiteDatabase) {
 internal val faceEdits = AtomicLong()
 
 private data class StoredFace(val id: Long, val person: Long, val face: IndexedFace)
-private data class FaceSample(val uri: String, val vector: FloatArray)
+private data class FaceSample(val uri: String, val vector: FloatArray, val confirmed: Boolean = false)
 
 private fun overlap(a: RectF, b: RectF): Float {
     val area = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0f) *
@@ -64,18 +64,21 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         samples.clear()
         db.rawQuery("""
             WITH per_photo AS (
-                SELECT f.person, r.uri, MIN(f.id) id FROM faces f
+                SELECT f.person, r.uri, COALESCE(MIN(CASE WHEN f.confirmed=1 THEN f.id END), MIN(f.id)) id,
+                    MAX(f.confirmed) confirmed FROM faces f
                 JOIN records r ON r.k = f.media_key GROUP BY f.person, r.uri
             ), ranked AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY person ORDER BY id) n,
-                    COUNT(*) OVER (PARTITION BY person) total FROM per_photo
+                    COUNT(*) OVER (PARTITION BY person) total,
+                    ROW_NUMBER() OVER (PARTITION BY person ORDER BY confirmed DESC, id DESC) preferred FROM per_photo
             )
-            SELECT ranked.person, ranked.uri, f.embedding FROM ranked JOIN faces f ON f.id = ranked.id
-            WHERE n IN (1, total, (total+2)/3, (2*total+2)/3) ORDER BY ranked.id
+            SELECT ranked.person, ranked.uri, f.embedding, ranked.confirmed FROM ranked JOIN faces f ON f.id = ranked.id
+            WHERE n IN (1, total, (total+2)/3, (2*total+2)/3) OR (ranked.confirmed=1 AND preferred<=2)
+            ORDER BY ranked.confirmed DESC, ranked.id
         """.trimIndent(), null).use { rows ->
             while (rows.moveToNext()) {
-                samples.getOrPut(rows.getLong(0), ::mutableListOf)
-                    .add(FaceSample(rows.getString(1), decode(rows.getBlob(2)).embedding))
+                val person = samples.getOrPut(rows.getLong(0), ::mutableListOf)
+                if (person.size < 4) person.add(FaceSample(rows.getString(1), decode(rows.getBlob(2)).embedding, rows.getInt(3) != 0))
             }
         }
         vectors.clear()
@@ -85,15 +88,19 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
 
     fun addFaces(db: SQLiteDatabase, key: String, uri: String, exact: String, faces: List<IndexedFace>) {
         // The record and its face rows are saved in the same transaction. Replaying it is a no-op.
-        if (db.rawQuery("SELECT 1 FROM faces WHERE media_key=? LIMIT 1", arrayOf(key)).use { it.moveToFirst() }) return
+        if (db.rawQuery("SELECT 1 FROM faces WHERE media_key=? UNION ALL SELECT 1 FROM pending_faces WHERE media_key=? LIMIT 1",
+                arrayOf(key, key)).use { it.moveToFirst() }) return
         if (exact.isNotEmpty()) {
             val old = db.rawQuery("""
                 SELECT r.k FROM records r WHERE r.uri=? AND r.exact=? AND r.k<>? AND
-                    EXISTS (SELECT 1 FROM faces f WHERE f.media_key = r.k)
+                    (EXISTS (SELECT 1 FROM faces f WHERE f.media_key = r.k) OR
+                        EXISTS (SELECT 1 FROM pending_faces f WHERE f.media_key = r.k))
                 ORDER BY r.rowid DESC LIMIT 1
             """.trimIndent(), arrayOf(uri, exact, key)).use { if (it.moveToFirst()) it.getString(0) else null }
             if (old != null) {
-                db.update("faces", ContentValues().apply { put("media_key", key) }, "media_key=?", arrayOf(old))
+                val media = ContentValues().apply { put("media_key", key) }
+                db.update("faces", media, "media_key=?", arrayOf(old))
+                db.update("pending_faces", media, "media_key=?", arrayOf(old))
                 return
             }
         }
@@ -106,6 +113,13 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         """.trimIndent(), arrayOf(uri, key)).use { rows ->
             while (rows.moveToNext()) prior.add(StoredFace(rows.getLong(0), rows.getLong(1), decode(rows.getBlob(2))))
         }
+        val pending = mutableListOf<Pair<Long, IndexedFace>>()
+        db.rawQuery("""
+            SELECT f.id, f.embedding FROM pending_faces f JOIN records r ON r.k=f.media_key
+            WHERE r.uri=? AND r.k<>? AND f.resolved_face IS NULL ORDER BY f.id
+        """.trimIndent(), arrayOf(uri, key)).use { rows ->
+            while (rows.moveToNext()) pending.add(rows.getLong(0) to decode(rows.getBlob(1)))
+        }
         val distinct = mutableListOf<IndexedFace>()
         for (face in faces) if (distinct.none { sameDetection(it, face) }) distinct.add(face)
 
@@ -116,9 +130,27 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         for (face in distinct) {
             val sameSpot = prior.filter { sameDetection(it.face, face) }
             val previous = sameSpot.firstOrNull()?.takeIf { first -> sameSpot.all { it.person == first.person } }
-            val person = previous?.person
-                ?: matchPerson(face.embedding, representatives, used, allowRepeatedIdentity = true)
-                ?: newPerson(db, encryption)
+            if (previous == null) {
+                val held = pending.firstOrNull { sameDetection(it.second, face) }
+                if (held != null) {
+                    db.execSQL("UPDATE pending_faces SET media_key=? WHERE id=?", arrayOf(key, held.first))
+                    pending.remove(held)
+                    continue
+                }
+            }
+            val decision = if (previous != null) FaceDecision(previous.person)
+                else decideFaceMatch(face.embedding, representatives, used, allowRepeatedIdentity = true)
+            if (decision.suggestions.isNotEmpty()) {
+                val pendingId = db.insertOrThrow("pending_faces", null, ContentValues().apply {
+                    put("media_key", key); put("embedding", encode(face))
+                })
+                decision.suggestions.forEachIndexed { rank, candidate ->
+                    db.execSQL("INSERT INTO face_suggestions(face, person, priority) VALUES (?,?,?)",
+                        arrayOf(pendingId, candidate, rank))
+                }
+                continue
+            }
+            val person = decision.person ?: newPerson(db, encryption)
             val values = ContentValues().apply {
                 put("media_key", key)
                 put("person", person)
@@ -126,6 +158,7 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             }
             if (previous != null) {
                 db.update("faces", values, "id=?", arrayOf(previous.id.toString()))
+                db.execSQL("UPDATE pending_faces SET media_key=? WHERE resolved_face=?", arrayOf(key, previous.id))
                 prior.removeAll { it.id == previous.id }
             } else {
                 db.insertOrThrow("faces", null, values)
@@ -136,8 +169,12 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         }
         for (person in used) {
             val examples = samples.getValue(person)
-            if (examples.size > 4) examples.removeAt(1)
+            if (examples.size > 4) {
+                val outdated = examples.indices.drop(1).first { !examples[it].confirmed }
+                examples.removeAt(outdated)
+            }
             vectors[person] = examples.map { it.vector }.toMutableList()
+            queuePersonMerge(db, person)
         }
     }
 
@@ -154,7 +191,7 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             db.rawQuery("""
                 SELECT f.id, f.person, f.embedding, p.reviewed, p.name
                 FROM faces f JOIN people p ON p.id=f.person
-                WHERE f.media_key=? ORDER BY f.id
+                WHERE f.media_key=? ORDER BY f.confirmed DESC, f.id
             """.trimIndent(), arrayOf(key)).use { rows ->
                 while (rows.moveToNext()) {
                     val face = StoredFace(rows.getLong(0), rows.getLong(1), decode(rows.getBlob(2)))
@@ -177,7 +214,12 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         }
         if (changed) deleteEmptyPeople(db)
         revision = -1
+        return merge(db, null, checkActive) || changed
+    }
+
+    fun merge(db: SQLiteDatabase, seeds: Set<Long>?, checkActive: () -> Unit): Boolean {
         refreshSamples(db)
+        var changed = false
         val named = mutableSetOf<Long>()
         val reviewed = mutableSetOf<Long>()
         val candidates = buildList {
@@ -207,26 +249,45 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             }
         }
         val comparisons = FloatArray(16)
-        for (a in profiles.indices) {
-            checkActive()
-            for (b in a + 1 until profiles.size) {
+        fun compare(a: Int, b: Int): Float {
+            val left = profiles[a]
+            val right = profiles[b]
+            return if (left.size == 1 || right.size == 1) {
+                val sample = (if (left.size == 1) left else right).single()
+                secondStrongestMatch(sample, if (left.size == 1) right else left).takeIf { it >= .89f } ?: -1f
+            } else groupMatchScore(left, right, scores = comparisons)
+        }
+        val scanned = mutableSetOf<Int>()
+        fun scan(a: Int) {
+            if (!scanned.add(a)) return
+            for (b in profiles.indices) {
                 if (b % 128 == 0) checkActive()
-                val left = profiles[a]
-                val right = profiles[b]
-                val score = if (left.size == 1 || right.size == 1) {
-                    val sample = (if (left.size == 1) left else right).single()
-                    val others = if (left.size == 1) right else left
-                    secondStrongestMatch(sample, others).takeIf { it >= .89f } ?: continue
-                } else groupMatchScore(left, right, scores = comparisons)
-                if (score < .68f) continue
-                rank(a, b, score)
-                rank(b, a, score)
+                if (a == b) continue
+                val score = compare(a, b)
+                if (score >= .68f) rank(a, b, score)
             }
         }
-        for (a in rivals.indices) {
+        if (seeds == null) {
+            for (a in profiles.indices) {
+                checkActive()
+                for (b in a + 1 until profiles.size) {
+                    if (b % 128 == 0) checkActive()
+                    val score = compare(a, b)
+                    if (score < .68f) continue
+                    rank(a, b, score)
+                    rank(b, a, score)
+                }
+            }
+        }
+        val eligible = candidates.indices.filter { seeds == null || candidates[it] in seeds }
+        val merged = mutableSetOf<Int>()
+        for (a in eligible) {
+            if (seeds != null) scan(a)
             val b = rivals[a]
-            if (b <= a || rivals[b] != a || best[a] < .78f ||
-                best[a] - runnerUp[a] < .07f || best[b] - runnerUp[b] < .07f) continue
+            if (b < 0 || (seeds == null && b <= a) || a in merged || b in merged ||
+                best[a] < .78f || best[a] - runnerUp[a] < .07f) continue
+            if (seeds != null) scan(b)
+            if (rivals[b] != a || best[b] - runnerUp[b] < .07f) continue
             checkActive()
             val first = candidates[a]
             val second = candidates[b]
@@ -246,7 +307,10 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             """.trimIndent(), arrayOf(target.toString(), source.toString())).use { it.moveToFirst() }
             if (sharePhoto) continue
             db.update("faces", ContentValues().apply { put("person", target) }, "person=?", arrayOf(source.toString()))
+            moveFaceSuggestions(db, source, target)
             db.delete("people", "id=?", arrayOf(source.toString()))
+            merged.add(a)
+            merged.add(b)
             changed = true
         }
         return changed

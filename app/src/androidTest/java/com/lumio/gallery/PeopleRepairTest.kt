@@ -3,8 +3,12 @@ package com.lumio.gallery
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
+import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
+import com.lumio.gallery.data.FaceSuggestions
+import com.lumio.gallery.data.MediaItem
+import com.lumio.gallery.data.createFaceSuggestionTables
 import com.lumio.gallery.data.IndexEncryption
 import com.lumio.gallery.data.IndexedFace
 import com.lumio.gallery.data.PeopleMatcher
@@ -27,6 +31,7 @@ class PeopleRepairTest {
             db.execSQL("CREATE TABLE records(k TEXT PRIMARY KEY, uri TEXT NOT NULL, exact TEXT NOT NULL)")
             createPeopleTables(db)
             db.execSQL("ALTER TABLE people ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
+            createFaceSuggestionTables(db)
             test(db)
         }
     }
@@ -102,4 +107,65 @@ class PeopleRepairTest {
             assertEquals("Existing name", encryption.decode("person", it.getBlob(0)).decodeToString())
         }
     }
+
+    @Test fun suggestionsRejectOnceAndConfirmationSurvivesReindexWithLockedAssignment() = database { db ->
+        val matcher = PeopleMatcher(encryption)
+        val review = FaceSuggestions(encryption)
+        val other = IndexedFace(face.bounds, floatArrayOf(0f, 1f, 0f))
+        db.record("first")
+        matcher.addFaces(db, "first", "first", "", listOf(face))
+        db.record("second")
+        matcher.addFaces(db, "second", "second", "", listOf(other))
+        val (first, second) = db.values("SELECT id FROM people ORDER BY id")
+        db.update("people", ContentValues().apply { put("name", encryption.encode("person", "Hamed".toByteArray())) },
+            "id=?", arrayOf(first.toString()))
+        val medium = IndexedFace(face.bounds, floatArrayOf(.42f, .41f, .81f))
+        db.record("maybe", "maybe", "digest")
+        matcher.addFaces(db, "maybe", "maybe", "digest", listOf(medium))
+        matcher.addFaces(db, "maybe", "maybe", "digest", listOf(medium))
+        assertEquals(2, db.values("SELECT id FROM faces").size)
+        val visible = listOf("first", "second", "maybe", "updated").mapIndexed { index, key ->
+            key to MediaItem(index.toLong(), Uri.parse("content://media/images/$index"), "$key.jpg", 10L,
+                false, "image/jpeg", 1L, "Camera", 0, 100L, 30, 40, 20L)
+        }.toMap()
+        val initial = review.page(db, visible, 0, 10).single()
+        assertEquals("Hamed", initial.name)
+        assertEquals(1, review.count(db, visible.keys))
+        assertTrue(review.answer(db, initial.id, first, false))
+        assertFalse(review.answer(db, initial.id, first, false))
+        val remaining = review.page(db, visible, 0, 10).single()
+        assertEquals(second, remaining.person)
+        assertTrue(review.answer(db, remaining.id, second, true))
+        assertEquals(0, review.count(db, visible.keys))
+        assertEquals(listOf(1L), db.values("SELECT rejected FROM face_suggestions WHERE person=$first"))
+        val locked = db.values("SELECT id FROM faces WHERE confirmed=1").single()
+        db.record("updated", "maybe", "digest")
+        PeopleMatcher(encryption).addFaces(db, "updated", "maybe", "digest", listOf(medium))
+        db.delete("records", "k=?", arrayOf("maybe"))
+        assertEquals(listOf(locked), db.values("SELECT id FROM faces WHERE media_key='updated' AND confirmed=1"))
+        assertEquals(listOf(second), db.values("SELECT person FROM faces WHERE id=$locked"))
+        assertEquals(listOf(1L), db.values("SELECT rejected FROM face_suggestions WHERE person=$first"))
+        assertEquals(0, review.count(db, visible.keys))
+    }
+
+    @Test fun incrementalPassMergesNewDuplicateIntoNamedGroup() = database { db ->
+        val matcher = PeopleMatcher(encryption)
+        db.record("named")
+        matcher.addFaces(db, "named", "named", "", listOf(face))
+        val named = db.values("SELECT person FROM faces").single()
+        db.update("people", ContentValues().apply {
+            put("name", encryption.encode("person", "Hamed".toByteArray()))
+            put("reviewed", 1)
+        }, "id=?", arrayOf(named.toString()))
+        db.record("example")
+        matcher.addFaces(db, "example", "example", "", listOf(face))
+        val duplicate = newPerson(db, encryption)
+        db.record("new-photo")
+        db.execSQL("""INSERT INTO faces(media_key, person, embedding)
+            SELECT 'new-photo', ?, embedding FROM faces WHERE media_key='named'""", arrayOf(duplicate))
+        assertTrue(PeopleMatcher(encryption).merge(db, setOf(duplicate)) {})
+        assertEquals(listOf(named), db.values("SELECT id FROM people"))
+        assertEquals(listOf(named), db.values("SELECT person FROM faces WHERE media_key='new-photo'"))
+    }
+
 }

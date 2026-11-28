@@ -33,7 +33,7 @@ object IndexUpdates {
     fun changed() = revision.update { it + 1 }
 }
 
-private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 5) {
+private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 6) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
@@ -73,6 +73,7 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         db.execSQL("CREATE INDEX uri_idx ON records(uri)")
         createPeopleTables(db)
         trackManualFaceEdits(db)
+        createFaceSuggestionTables(db)
         createFailures(db)
     }
 
@@ -88,6 +89,7 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         if (oldVersion < 3) migrateEncryptedIndex(db, encryption)
         if (oldVersion < 4) createFailures(db)
         if (oldVersion < 5) trackManualFaceEdits(db)
+        if (oldVersion < 6) createFaceSuggestionTables(db)
     }
 }
 
@@ -96,6 +98,8 @@ class OfflineSearchIndex(private val context: Context) {
     private val database = lazy { IndexDb(context.applicationContext, encryption) }
     private val db by database
     private val peopleMatcher by lazy { PeopleMatcher(encryption) }
+    private val suggestions by lazy { FaceSuggestions(encryption) }
+    private var workerBatch = false
     private val prefs by lazy {
         val old = context.getSharedPreferences("offline_search_v1", Context.MODE_PRIVATE)
         val secured = context.getSharedPreferences("lumio_legacy_index", Context.MODE_PRIVATE)
@@ -349,6 +353,7 @@ class OfflineSearchIndex(private val context: Context) {
     }.getOrDefault(false)
 
     internal suspend fun repairPeople() {
+        workerBatch = true
         val settings = context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
         if (settings.getBoolean("faces_repaired_v2", false)) return
         val database = db.writableDatabase
@@ -413,7 +418,8 @@ class OfflineSearchIndex(private val context: Context) {
                 arrayOf(from.toString(), person.toString()))
             val where = if (face == null) "person=?" else "person=? AND id=?"
             val args = if (face == null) arrayOf(from.toString()) else arrayOf(from.toString(), face.toString())
-            database.update("faces", ContentValues().apply { put("person", person) }, where, args)
+            database.update("faces", ContentValues().apply { put("person", person); put("confirmed", 1) }, where, args)
+            if (face == null) moveFaceSuggestions(database, from, person)
             deleteEmptyPeople(database)
             faceEdits.incrementAndGet()
             database.setTransactionSuccessful()
@@ -450,7 +456,74 @@ class OfflineSearchIndex(private val context: Context) {
         edit.apply()
         IndexUpdates.changed()
     }
-    fun close() { if (database.isInitialized()) db.close() }
+    private fun visiblePeopleMedia(items: List<MediaItem>) = items.filter { it.isIndexable() }.associateBy(::key)
+
+    fun suggestionCount(items: List<MediaItem>): Int = suggestions.count(db.readableDatabase, visiblePeopleMedia(items).keys)
+
+    fun peopleSuggestions(items: List<MediaItem>, after: Long): List<PeopleSuggestion> =
+        suggestions.page(db.readableDatabase, visiblePeopleMedia(items), after, 10)
+
+    fun answerSuggestion(face: Long, person: Long, yes: Boolean) {
+        val database = db.writableDatabase
+        database.beginTransaction()
+        val changed = try {
+            val answered = suggestions.answer(database, face, person, yes)
+            database.setTransactionSuccessful()
+            answered
+        } finally {
+            database.endTransaction()
+        }
+        if (changed) {
+            faceEdits.incrementAndGet()
+            IndexUpdates.changed()
+        }
+    }
+
+    private fun finishPeopleBatch() {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        fun canMerge() = isCharging(context) &&
+            (power?.currentThermalStatus ?: 0) < android.os.PowerManager.THERMAL_STATUS_SEVERE
+        if (!canMerge()) return
+        val timer = context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = timer.getLong("people_merge_last", 0)
+        if (now >= last && now - last < 5000) return
+        val database = db.writableDatabase
+        val seeds = buildSet {
+            database.rawQuery("SELECT person FROM people_merge_queue ORDER BY person LIMIT 12", null).use {
+                while (it.moveToNext()) add(it.getLong(0))
+            }
+        }
+        if (seeds.isEmpty()) return
+        database.beginTransactionNonExclusive()
+        var lastPoll = now
+        val changed = try {
+            val merged = peopleMatcher.merge(database, seeds) {
+                val tick = android.os.SystemClock.elapsedRealtime()
+                if (tick - lastPoll >= 300) {
+                    if (!canMerge()) throw CancellationException()
+                    lastPoll = tick
+                }
+            }
+            if (!canMerge()) return
+            for (seed in seeds) database.delete("people_merge_queue", "person=?", arrayOf(seed.toString()))
+            database.setTransactionSuccessful()
+            merged
+        } finally {
+            database.endTransaction()
+        }
+        timer.edit().putLong("people_merge_last", now).apply()
+        if (changed) {
+            faceEdits.incrementAndGet()
+            IndexUpdates.changed()
+        }
+    }
+
+    fun close() {
+        // The existing charging worker closes its index after each batch. Drain only affected groups here.
+        if (workerBatch) runCatching { finishPeopleBatch() }
+        if (database.isInitialized()) db.close()
+    }
 }
 
 fun visualHash(bitmap: Bitmap): Long {
