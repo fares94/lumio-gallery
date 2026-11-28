@@ -1,0 +1,40 @@
+name: Deliver verified Lumio 0.6.2
+
+on:
+  push:
+    branches: [work/lumio-0.6.2-delivery]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: e043c4f741891fc05ba7420367ded886dac8a484
+    steps:
+      - name: Check the verified build
+        run: |
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46136027168" --jq '.head_sha + " " + .conclusion')
+          test "$result" = "$RELEASE_SHA success"
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumioGallery-release-apk
+          path: delivery
+          github-token: ${{ github.token }}
+          run-id: 46136027168
+      - name: Attach the verified APK and publish
+        run: |
+          set -euo pipefail
+          apk=delivery/LumioGallery-0.6.2.apk
+          mv delivery/app-release.apk "$apk"
+          expected=e82f547069c687d5e0f6576d7ebc5353f8d9be8899d98d40ea2dda7eabf76a7b
+          printf '%s  %s\n' "$expected" "$apk" | sha256sum --check
+          gh release create v0.6.2 "$apk" --repo "$GITHUB_REPOSITORY" --draft --target "$RELEASE_SHA" \
+            --title "Lumio Gallery 0.6.2" \
+            --notes "Keeps indexing later photos when an image fails, preserves indexed progress, and removes residual plaintext paths from the migrated index."
+          gh api "repos/$GITHUB_REPOSITORY/releases" | jq -e --arg sha "$RELEASE_SHA" --arg digest "sha256:$expected" \
+            'any(.[]; .tag_name == "v0.6.2" and .draft and .target_commitish == $sha and any(.assets[]; .name == "LumioGallery-0.6.2.apk" and .state == "uploaded" and .digest == $digest))'
+          gh release edit v0.6.2 --repo "$GITHUB_REPOSITORY" --draft=false
