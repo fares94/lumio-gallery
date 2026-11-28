@@ -99,7 +99,7 @@ fun GalleryApp(vm: GalleryViewModel) {
             composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 val id = e.arguments?.getLong("id") ?: 0L
                 val item = vm.items.value.firstOrNull { it.id == id }
-                if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(item, { nav.popBackStack() }, { vm.refresh() })
+                if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() })
             }
             composable("people") {
                 PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})

@@ -50,12 +50,18 @@ data class ImageFormat(val name: String, val extension: String, val mime: String
 val imageFormats = listOf(ImageFormat("JPG / JPEG", "jpg", "image/jpeg", Bitmap.CompressFormat.JPEG), ImageFormat("PNG", "png", "image/png", Bitmap.CompressFormat.PNG), ImageFormat("WebP", "webp", "image/webp", Bitmap.CompressFormat.WEBP_LOSSY))
 
 fun writeMedia(context: Context, name: String, mime: String, folder: String, writer: (OutputStream) -> Unit): Uri {
-    val collection = when { mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI; mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI; else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI }
+    val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+    val collection = when {
+        mime.startsWith("image/") -> MediaStore.Images.Media.getContentUri(volume)
+        mime.startsWith("video/") -> MediaStore.Video.Media.getContentUri(volume)
+        else -> MediaStore.Downloads.getContentUri(volume)
+    }
     val resolver = context.contentResolver
     val uri = resolver.insert(collection, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME,name); put(MediaStore.MediaColumns.MIME_TYPE,mime); put(MediaStore.MediaColumns.RELATIVE_PATH,folder); put(MediaStore.MediaColumns.IS_PENDING,1) }) ?: error("Could not create file")
     try {
         resolver.openOutputStream(uri)?.use(writer) ?: error("Could not open file")
-        resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) }, null,null)
+        val published = resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        check(published == 1) { "Could not finish saving the file" }
         return uri
     } catch (e: Exception) { resolver.delete(uri,null,null); throw e }
 }

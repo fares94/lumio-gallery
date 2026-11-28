@@ -41,7 +41,18 @@ fun VideoEditorScreen(item:MediaItem,onBack:()->Unit,onSaved:()->Unit) {
     val context=LocalContext.current; val scope=rememberCoroutineScope();val duration=item.durationMs.coerceAtLeast(1)
     val original=remember(item.id){VideoEdit(0,duration)}
     var edit by remember{mutableStateOf(original)};var savedState by remember { mutableStateOf(original) };val undo=remember{mutableStateListOf<VideoEdit>()};val redo=remember{mutableStateListOf<VideoEdit>()}
-    fun change(e:VideoEdit){if(e!=edit){undo.add(edit);if(undo.size>60)undo.removeAt(0);redo.clear();edit=e}}
+    var sliderEditing by remember { mutableStateOf(false) }
+    fun change(next: VideoEdit, slider: Boolean = false) {
+        if (next == edit) return
+        if (!slider || !sliderEditing) {
+            undo.add(edit)
+            if (undo.size > 60) undo.removeAt(0)
+            redo.clear()
+        }
+        sliderEditing = slider
+        edit = next
+    }
+    val finishSlider = { sliderEditing = false }
     var busy by remember{mutableStateOf(false)};var message by remember{mutableStateOf("")};var exit by remember{mutableStateOf(false)}
     fun back(){if(!busy){if(edit!=savedState)exit=true else onBack()}}
     androidx.activity.compose.BackHandler{back()}
@@ -73,13 +84,13 @@ fun VideoEditorScreen(item:MediaItem,onBack:()->Unit,onSaved:()->Unit) {
         VideoTimeline(item)
         Column(Modifier.heightIn(max=280.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
             Text("Trim · "+formatDuration(edit.end-edit.start))
-            RangeSlider(value=edit.start.toFloat()..edit.end.toFloat(),onValueChange={r->if(r.endInclusive-r.start>=1)change(edit.copy(start=r.start.toLong(),end=r.endInclusive.toLong()))},valueRange=0f..duration.toFloat())
+            RangeSlider(value=edit.start.toFloat()..edit.end.toFloat(),onValueChange={r->if(r.endInclusive-r.start>=1)change(edit.copy(start=r.start.toLong(),end=r.endInclusive.toLong()), slider = true)},valueRange=0f..duration.toFloat(),onValueChangeFinished=finishSlider)
             LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(listOf(.25f,.5f,1f,2f)){v->FilterChip(edit.speed==v,{change(edit.copy(speed=v))},{Text(v.toString()+"x")})}}
             Row{TextButton(onClick={change(edit.copy(rotation=(edit.rotation+90)%360))}){Text("Rotate")};TextButton(onClick={change(edit.copy(flip=!edit.flip))}){Text("Flip")};TextButton(onClick={change(edit.copy(mute=!edit.mute))}){Text(if(edit.mute)"Audio removed" else "Remove audio")}}
-            Text("Crop");Slider(edit.crop,{change(edit.copy(crop=it))},valueRange=0f..0.7f)
+            Text("Crop");Slider(edit.crop,{change(edit.copy(crop=it), slider = true)},valueRange=0f..0.7f,onValueChangeFinished=finishSlider)
             LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(listOf("Original","1:1","4:3","16:9")){v->FilterChip(edit.ratio==v,{change(edit.copy(ratio=v))},{Text(v)})}}
             LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){items(listOf(480,720,1080,2160)){v->FilterChip(edit.height==v,{change(edit.copy(height=v))},{Text(v.toString()+"p")})}}
-            Text("Quality: "+(edit.bitrate/1000000)+" Mbps");Slider(edit.bitrate.toFloat(),{change(edit.copy(bitrate=it.toInt()))},valueRange=1000000f..20000000f)
+            Text("Quality: "+(edit.bitrate/1000000)+" Mbps");Slider(edit.bitrate.toFloat(),{change(edit.copy(bitrate=it.toInt()), slider = true)},valueRange=1000000f..20000000f,onValueChangeFinished=finishSlider)
             Row{TextButton(enabled=undo.isNotEmpty(),onClick={redo.add(edit);edit=undo.removeAt(undo.lastIndex)}){Text("Undo")};TextButton(enabled=redo.isNotEmpty(),onClick={undo.add(edit);edit=redo.removeAt(redo.lastIndex)}){Text("Redo")}}
             if(message.isNotEmpty())Text(message);if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         }

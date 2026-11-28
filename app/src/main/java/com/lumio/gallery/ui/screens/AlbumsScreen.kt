@@ -66,18 +66,20 @@ import com.lumio.gallery.ui.ScreenHeader
 import com.lumio.gallery.ui.pinchColumns
 import com.lumio.gallery.ui.scopeItems
 
-private data class AlbumEntry(val scope: String, val name: String, val count: Int, val cover: MediaItem?)
+private data class AlbumEntry(
+    val scope: String, val name: String, val count: Int, val cover: MediaItem?, val size: Long = 0
+)
 
 private fun buildAlbums(items: List<MediaItem>, favs: Set<Long>): Pair<List<AlbumEntry>, List<AlbumEntry>> {
     val buckets = items.groupBy { it.bucketId }.map { (id, l) ->
-        AlbumEntry("bucket_$id", l.first().bucketName, l.size, l.first())
+        AlbumEntry("bucket_$id", l.first().bucketName, l.size, l.maxByOrNull { it.dateMs }, l.sumOf { it.size })
     }
     val ess = mutableListOf<AlbumEntry>()
-    if (items.isNotEmpty()) ess += AlbumEntry("all", "Recent", items.size, items.first())
+    if (items.isNotEmpty()) ess += AlbumEntry("all", "Recent", items.size, items.maxByOrNull { it.addedSeconds }, items.sumOf { it.size })
     ess += buckets.filter { it.name.equals("Camera", true) }
     ess += buckets.filter { it.name.startsWith("Screenshot", true) }
     val favList = items.filter { it.id in favs }
-    if (favList.isNotEmpty()) ess += AlbumEntry("fav", "Favourites", favList.size, favList.first())
+    if (favList.isNotEmpty()) ess += AlbumEntry("fav", "Favourites", favList.size, favList.maxByOrNull { it.dateMs }, favList.sumOf { it.size })
     ess += buckets.filter { it.name.equals("Download", true) }
     val used = ess.map { it.scope }.toSet()
     val others = buckets.filter { it.scope !in used }.sortedByDescending { it.cover?.dateMs ?: 0L }
@@ -128,6 +130,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     var menu by remember { mutableStateOf(false) }
     var create by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
+    var sortBy by rememberSaveable { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var rule by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -135,9 +138,17 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     val (defaults, ordinary) = remember(items, favs) { buildAlbums(items, favs) }
     val virtual = remember(local, items, records, favs) { local.map { album ->
         val list = vm.albumItems(album.id, items, favs, records, local)
-        AlbumEntry(album.id, album.name, if (album.kind == "group") album.members.size else list.size, list.firstOrNull())
+        AlbumEntry(album.id, album.name, if (album.kind == "group") album.members.size else list.size, list.maxByOrNull { it.dateMs }, list.sumOf { it.size })
     } }
-    val all = defaults + ordinary + virtual
+    val all = remember(defaults, ordinary, virtual, sortBy) {
+        val entries = defaults + ordinary + virtual
+        when (sortBy) {
+            "Date" -> entries.sortedByDescending { it.cover?.dateMs ?: 0L }
+            "Name" -> entries.sortedWith(compareBy(java.text.Collator.getInstance()) { it.name })
+            "Size" -> entries.sortedByDescending { it.size }
+            else -> entries
+        }
+    }
     val essentialIds = chosenEssentials ?: defaults.map { it.scope }.toSet()
     val essentials = all.filter { it.scope in essentialIds && it.scope !in hidden }
     val others = all.filter { it.scope !in essentialIds && it.scope !in hidden }
@@ -163,6 +174,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
                         DropdownMenuItem(text = { Text("Hide albums") }, onClick = { menu = false; selected = hidden; dialog = "hide" })
                         DropdownMenuItem(text = { Text("Pin albums") }, onClick = { menu = false; selected = essentialIds; dialog = "essential" })
                         DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; selecting = true; selected = emptySet(); expanded = true })
+                        DropdownMenuItem(text = { Text("Sort") }, onClick = { menu = false; dialog = "sort" })
                     }
                 }
             }
@@ -208,7 +220,23 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
             ListItem(headlineContent = { Text(label) }, supportingContent = { Text(description) }, leadingContent = { Icon(when (kind) { "auto" -> Icons.Outlined.AutoAwesome; "group" -> Icons.Outlined.Folder; else -> Icons.Outlined.PhotoAlbum }, null) }, modifier = Modifier.clickable { create = false; name = ""; rule = ""; selected = emptySet(); dialog = kind })
         }
     }
-    if (dialog.isNotEmpty()) {
+    if (dialog == "sort") {
+        AlertDialog(
+            onDismissRequest = { dialog = "" }, title = { Text("Sort albums") },
+            text = {
+                Column {
+                    listOf("Date", "Name", "Size").forEach { option ->
+                        ListItem(
+                            headlineContent = { Text(option) },
+                            leadingContent = { RadioButton(sortBy == option, { sortBy = option; dialog = "" }) },
+                            modifier = Modifier.clickable { sortBy = option; dialog = "" }
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } }
+        )
+    } else if (dialog.isNotEmpty()) {
         val mode = dialog
         val title = when (mode) { "essential" -> "Pin albums"; "hide" -> "Hide albums"; "auto" -> "Create auto album"; "group" -> "Create group"; else -> "Create album" }
         AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(title) }, text = {

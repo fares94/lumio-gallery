@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +78,7 @@ fun ScopeScreen(
     val album = albums.firstOrNull { it.id == scope }
     var localQuery by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
-    var order by remember { mutableStateOf("Newest") }
+    var order by rememberSaveable(scope) { mutableStateOf("Newest") }
     var options by remember { mutableStateOf(false) }
     var sortDialog by remember { mutableStateOf(false) }
     var slideshow by remember { mutableStateOf(false) }
@@ -127,14 +128,20 @@ fun ScopeScreen(
         ) {
             if (album?.kind == "album") IconButton(onClick = { adding = true; addIds = emptySet() }) { Icon(Icons.Outlined.Add, "Add items") }
             IconButton(onClick = { if(isTab)onSearch() else {searching=!searching;if(!searching)localQuery=""} }) { Icon(Icons.Outlined.Search, "Search") }
-            if(!isTab) Box { IconButton(onClick={options=true}){Icon(Icons.Outlined.MoreVert,"Album options")};DropdownMenu(options,{options=false}) {
+            if (!isTab) Box { IconButton(onClick={options=true}){Icon(Icons.Outlined.MoreVert,"Album options")};DropdownMenu(options,{options=false}) {
                 if(album?.kind=="album")DropdownMenuItem(text={Text("Add items")},onClick={options=false;adding=true;addIds=emptySet()})
                 DropdownMenuItem(text={Text("Album settings")},onClick={options=false;sortDialog=true})
                 DropdownMenuItem(text={Text("Create")},onClick={options=false;selecting=true;selected=list.map{it.id}.toSet();creating=true})
                 DropdownMenuItem(text={Text("Select")},onClick={options=false;selecting=true})
                 DropdownMenuItem(text={Text("Sort")},onClick={options=false;sortDialog=true})
                 DropdownMenuItem(text={Text("Start slideshow")},onClick={options=false;slideshow=true})
-            } }
+            } } else Box {
+                IconButton(onClick = { options = true }) { Icon(Icons.Outlined.MoreVert, "Picture options") }
+                DropdownMenu(options, { options = false }) {
+                    DropdownMenuItem(text = { Text("Select") }, onClick = { options = false; selecting = true })
+                    DropdownMenuItem(text = { Text("Sort") }, onClick = { options = false; sortDialog = true })
+                }
+            }
         }
     }
 
@@ -186,7 +193,7 @@ fun ScopeScreen(
             )
         }
     }
-    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Newest","Oldest","Name A–Z","Name Z–A","Smallest","Largest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
+    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Largest", "Name A–Z", "Name Z–A", "Newest", "Oldest", "Smallest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
     if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
         Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
@@ -228,12 +235,12 @@ fun ScopeScreen(
 }
 
 @Composable
-private fun AlbumSlideshow(photos:List<MediaItem>,onClose:()->Unit) {
-    var page by remember { mutableStateOf(0) };var seconds by remember { mutableStateOf(3f) };var paused by remember { mutableStateOf(false) }
+internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long? = null, onClose: () -> Unit) {
+    var page by remember { mutableStateOf(photos.indexOfFirst { it.id == startId }.coerceAtLeast(0)) };var seconds by remember { mutableStateOf(3f) };var paused by remember { mutableStateOf(false) }
     LaunchedEffect(page,seconds,paused){if(!paused&&photos.size>1){delay((seconds*1000).toLong());page=(page+1)%photos.size}}
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Column(Modifier.fillMaxSize().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            if(photos.isNotEmpty()) Crossfade(targetState=page,modifier=Modifier.weight(1f),label="slideshow"){p->AsyncImage(photos[p].uri,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)} else Text("No photos")
+            if(photos.isNotEmpty()) Crossfade(targetState=page,modifier=Modifier.weight(1f),label="slideshow"){p->AsyncImage(photos.getOrNull(p)?.uri,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)} else Text("No photos")
             Text("${seconds.toInt()} seconds");Slider(seconds,{seconds=it},valueRange=1f..10f);Row{TextButton(onClick={paused=!paused}){Text(if(paused)"Resume" else "Pause")};TextButton(onClick=onClose){Text("Close")}}
         }
     }
