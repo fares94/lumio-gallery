@@ -10,13 +10,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.label.ImageLabeling
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,13 +33,10 @@ private class IndexDb(context: Context) : SQLiteOpenHelper(context,"lumio_search
 class OfflineSearchIndex(private val context: Context) {
     private val prefs = context.getSharedPreferences("offline_search_v1", Context.MODE_PRIVATE)
     private val db = IndexDb(context.applicationContext)
-    private val labeler by lazy { ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS) }
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
-    private fun key(item: MediaItem) = "v2:${item.uri}:${item.dateMs}:${item.size}:${item.modifiedSeconds}"
+    private fun key(item: MediaItem) = "v3:${item.uri}:${item.dateMs}:${item.size}:${item.modifiedSeconds}"
     fun snapshot(items: List<MediaItem>): Map<Long, SearchRecord> {
         val byKey = items.associateBy { key(it) };val result=HashMap<Long,SearchRecord>()
         db.readableDatabase.query("records",arrayOf("k","words","hash","exact"),null,null,null,null,null).use { c -> while(c.moveToNext()) byKey[c.getString(0)]?.let { result[it.id]=SearchRecord(c.getString(1),if(c.isNull(2))null else c.getLong(2),c.getString(3)) } }
-        items.forEach { item -> if(item.id !in result) legacy(item)?.let { result[item.id]=it } }
         return result
     }
 
@@ -94,13 +85,7 @@ class OfflineSearchIndex(private val context: Context) {
             if (bitmap != null) {
                 try {
                     hash = visualHash(bitmap)
-                    val image = InputImage.fromBitmap(bitmap, 0)
-                    try { words.addAll(labeler.process(image).await().map { it.text }) }
-                    catch (e: CancellationException) { throw e } catch (_: Exception) { }
-                    checkCharging()
-                    try { words.add(recognizer.process(image).await().text) }
-                    catch (e: CancellationException) { throw e } catch (_: Exception) { }
-                } finally { /* tasks may still use bitmap after cancellation; let GC release it */ }
+                } finally { bitmap.recycle() }
             }
         }
         checkCharging()

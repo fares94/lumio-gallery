@@ -39,6 +39,10 @@ import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.theme.LumioTheme
 
 class MainActivity : FragmentActivity() {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if(event.keyCode==android.view.KeyEvent.KEYCODE_VOLUME_UP && event.action==android.view.KeyEvent.ACTION_DOWN) com.lumio.gallery.ui.screens.VideoPlaybackKeys.unmute?.invoke()
+        return super.dispatchKeyEvent(event)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

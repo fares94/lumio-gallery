@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -149,7 +150,10 @@ fun formatDuration(ms: Long): String {
 
 fun shareItems(ctx: Context, list: List<MediaItem>) {
     if (list.isEmpty()) return
-    val uris = ArrayList(list.map { it.uri })
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+    try {
+    android.widget.Toast.makeText(ctx,"Preparing location-free copies…",android.widget.Toast.LENGTH_SHORT).show()
+    val uris = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ArrayList(list.map { com.lumio.gallery.data.ShareTools.sanitized(ctx,it) }) }
     val intent = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
         type = when {
             list.all { !it.isVideo } -> "image/*"
@@ -161,6 +165,8 @@ fun shareItems(ctx: Context, list: List<MediaItem>) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     ctx.startActivity(Intent.createChooser(intent, null))
+    } catch (_:Exception) { android.widget.Toast.makeText(ctx,"Could not remove location metadata; original not shared",android.widget.Toast.LENGTH_LONG).show() }
+    }
 }
 
 /* ---------- headers / empty ---------- */
@@ -276,16 +282,21 @@ fun MediaGrid(
     onLongClick: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 120.dp,
-    onScrollDirection: (Boolean) -> Unit = {}
+    onScrollDirection: (Boolean) -> Unit = {},
+    cover: MediaItem? = null,
+    groupByDate: Boolean = true,
+    onDragSelect: ((MediaItem) -> Unit)? = null
 ) {
     var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
-    val groups = remember(items) { items.groupBy { dayOf(it.dateMs) } }
+    val groups = remember(items,groupByDate) { if(groupByDate) items.groupBy { dayOf(it.dateMs) } else mapOf(java.time.LocalDate.now() to items) }
     val state = rememberLazyGridState()
+    val dragSelect by rememberUpdatedState(onDragSelect)
+    val itemMap=remember(items){items.associateBy{it.id}}
     val coroutine = rememberCoroutineScope()
     var upward by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
-    val dates = remember(groups) { groups.flatMap { (d,l) -> List(l.size+1) { d } } }
+    val dates = remember(groups,cover,groupByDate) { (if(cover!=null)listOf(dayOf(cover.dateMs))else emptyList())+groups.flatMap { (d,l) -> (if(groupByDate)listOf(d)else emptyList())+l.map{dayOf(it.dateMs)} } }
     LaunchedEffect(state) { var last=0; var offset=0; snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (i,o) -> if(i!=last||o!=offset){upward=i<last||(i==last&&o<offset);onScrollDirection(!upward);visible=true;last=i;offset=o} } }
     LaunchedEffect(state.isScrollInProgress,dragging) { if(!state.isScrollInProgress&&!dragging){delay(1200);visible=false} }
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -293,7 +304,7 @@ fun MediaGrid(
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Fixed(cols),
-        modifier = Modifier.fillMaxSize().pinchColumns(cols, 2, 7) {
+        modifier = Modifier.fillMaxSize().then(if(onDragSelect!=null)Modifier.pointerInput(itemMap){fun pick(p:androidx.compose.ui.geometry.Offset){val hit=state.layoutInfo.visibleItemsInfo.firstOrNull{p.x>=it.offset.x&&p.x<it.offset.x+it.size.width&&p.y>=it.offset.y&&p.y<it.offset.y+it.size.height};(hit?.key as? Long)?.let{itemMap[it]}?.let{dragSelect?.invoke(it)}};detectDragGesturesAfterLongPress(onDragStart={pick(it)},onDrag={c,_->c.consume();pick(c.position)})}else Modifier).pinchColumns(cols, 2, 7) {
             cols = it
             vm.setColumns(prefsKey, it)
         },
@@ -301,8 +312,9 @@ fun MediaGrid(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        if(cover!=null) item(key="album-cover",span={GridItemSpan(maxLineSpan)}) { AsyncImage(cover.uri,null,Modifier.fillMaxWidth().height(160.dp),contentScale=ContentScale.Crop) }
         groups.forEach { (day, list) ->
-            item(key = "h_$day", span = { GridItemSpan(maxLineSpan) }) {
+            if(groupByDate) item(key = "h_$day", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     dayLabel(day),
                     style = MaterialTheme.typography.titleSmall,

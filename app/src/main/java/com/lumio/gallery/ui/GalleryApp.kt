@@ -55,7 +55,7 @@ fun GalleryApp(vm: GalleryViewModel) {
             popExitTransition = { fadeOut(tween(150)) }
         ) {
             composable("pictures") {
-                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("all", it.id) }, onSearch = { nav.navigate("search") })
+                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed", it.id) }, onSearch = { nav.navigate("search") })
             }
             composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
             composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
@@ -74,7 +74,7 @@ fun GalleryApp(vm: GalleryViewModel) {
                 arguments = listOf(navArgument("scope") { type = NavType.StringType })
             ) { e ->
                 val s = e.arguments?.getString("scope") ?: "all"
-                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer(s, it.id) }, onSearch = { nav.navigate("search") })
+                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed", it.id) }, onSearch = { nav.navigate("search") })
             }
             composable(
                 "viewer/{scope}/{id}",
@@ -90,7 +90,7 @@ fun GalleryApp(vm: GalleryViewModel) {
             composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 val id = e.arguments?.getLong("id") ?: 0L
                 val item = vm.items.value.firstOrNull { it.id == id }
-                if (item != null) com.lumio.gallery.ui.screens.PhotoEditorScreen(item, { nav.popBackStack() }, { vm.refresh() })
+                if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(item, { nav.popBackStack() }, { vm.refresh() })
             }
             composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
             composable("trash") { TrashScreen(vm) { nav.popBackStack() } }

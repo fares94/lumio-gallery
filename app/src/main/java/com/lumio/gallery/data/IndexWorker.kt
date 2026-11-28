@@ -18,6 +18,7 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val index = OfflineSearchIndex(applicationContext)
         try {
         val items = try { MediaRepository(applicationContext).load(false) } catch (_: SecurityException) { return@withLock Result.success() }
+        runCatching { TrashRetention.review(applicationContext,MediaRepository(applicationContext).load(true)) }
         val start = android.os.SystemClock.elapsedRealtime()
         for (item in items) {
             ensureActive()

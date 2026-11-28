@@ -28,6 +28,11 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -77,17 +82,15 @@ fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> U
     val trash by vm.trash.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
         ScreenHeader(title = "Menu")
-        MenuRow(Icons.Outlined.Videocam, "Videos", scopeItems("videos", items, favs).size) { onScope("videos") }
-        MenuRow(Icons.Outlined.FavoriteBorder, "Favourites", scopeItems("fav", items, favs).size) { onScope("fav") }
-        MenuRow(Icons.Outlined.Schedule, "Recent", items.size) { onScope("all") }
-        MenuRow(Icons.Outlined.Category, "Shot types", null) { onShots() }
-        MenuRow(Icons.Outlined.Lock, "Private album", null) { onPrivate() }
+        var settings by remember { mutableStateOf(false) }
+        val rows=listOf(Triple(Icons.Outlined.Videocam,"Videos",{onScope("videos")}),Triple(Icons.Outlined.FavoriteBorder,"Favourites",{onScope("fav")}),Triple(Icons.Outlined.Schedule,"Recent",{onScope("all")}),Triple(Icons.Outlined.Category,"Shot types",onShots),Triple(Icons.Outlined.Lock,"Private album",onPrivate),Triple(Icons.Outlined.Delete,"Recycle bin",onTrash),Triple(Icons.Outlined.Settings,"Settings",{settings=true}))
+        rows.chunked(4).forEach { row -> Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceEvenly){row.forEach{(icon,label,action)->Column(Modifier.weight(1f).clickable(onClick=action).padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally){Surface(shape=CircleShape,color=MaterialTheme.colorScheme.surfaceContainerHigh,modifier=Modifier.size(52.dp)){Box(contentAlignment=Alignment.Center){Icon(icon,label)}};Text(label,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=6.dp))}}} }
         val context = LocalContext.current
-        Text("Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+        if(settings)AlertDialog(onDismissRequest={settings=false},title={Text("Appearance")},text={Column{
         listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark").forEach { (key,label) ->
             ListItem(headlineContent = { Text(label) }, leadingContent = { androidx.compose.material3.RadioButton(selected = com.lumio.gallery.ui.theme.Appearance.mode == key, onClick = { com.lumio.gallery.ui.theme.Appearance.set(context,key) }) }, modifier = Modifier.clickable { com.lumio.gallery.ui.theme.Appearance.set(context,key) })
         }
-        MenuRow(Icons.Outlined.Delete, "Recycle bin", trash.size) { onTrash() }
+        }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}})
     }
 }
 
@@ -97,6 +100,7 @@ fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () 
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val rows = listOf(
+        Triple("similar_time", "Similar by name and time", Icons.Outlined.Category),
         Triple("videos", "Video", Icons.Outlined.Videocam),
         Triple("gif", "GIF", Icons.Outlined.Gif),
         Triple("pano", "Panorama", Icons.Outlined.Panorama),
@@ -105,7 +109,7 @@ fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader(title = "Shot types", onBack = onBack)
         rows.forEach { (scope, label, _) ->
-            val l = remember(items, favs) { scopeItems(scope, items, favs) }
+            val l = remember(items, favs) { if(scope=="similar_time")vm.albumItems(scope,items,favs,emptyMap(),emptyList())else scopeItems(scope, items, favs) }
             ListItem(
                 headlineContent = { Text(label) },
                 supportingContent = { Text("${l.size}") },
@@ -131,6 +135,7 @@ fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () 
 @Composable
 fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     val trash by vm.trash.collectAsState()
+    val expired by vm.expiredTrash.collectAsState()
     var selected by remember { mutableStateOf(setOf<Long>()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.refresh()
@@ -142,7 +147,8 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            ScreenHeader(title = "Recycle bin", subtitle = "${trash.size} items", onBack = onBack)
+            ScreenHeader(title = "Recycle bin", subtitle = "${trash.size} items · 15 days", onBack = onBack)
+            if(expired.isNotEmpty())TextButton(onClick={launcher.launch(IntentSenderRequest.Builder(vm.deleteForeverIntent(expired)).build())}){Text("Review expired items")}
             if (trash.isEmpty()) {
                 EmptyState("Recycle bin is empty")
             } else {

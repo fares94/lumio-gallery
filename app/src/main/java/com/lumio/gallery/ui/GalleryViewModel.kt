@@ -49,6 +49,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun setHiddenAlbums(ids: Set<String>) { _hiddenAlbums.value = ids; albumStore.setHidden(ids) }
     fun setEssentialAlbums(ids: Set<String>) { _essentialAlbums.value = ids; albumStore.setEssentials(ids) }
     fun albumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> {
+        if(scope=="similar_time") return items.filterNot{it.isVideo}.groupBy{it.bucketId to it.name.substringBeforeLast('.').replace(Regex("\\d+"),"#")}.values.flatMap{group->val ordered=group.sortedBy{it.dateMs};ordered.filterIndexed{i,m->(i>0&&m.dateMs-ordered[i-1].dateMs<=3000)||(i<ordered.lastIndex&&ordered[i+1].dateMs-m.dateMs<=3000)}}.sortedByDescending{it.dateMs}
         if (scope == "duplicates") return items.filter { records[it.id]?.exactHash?.isNotEmpty() == true }.groupBy { records[it.id]!!.exactHash }.values.flatMap { it.drop(1) }
         val album = albums.firstOrNull { it.id == scope } ?: return scopeItems(scope, items, favs)
         return when (album.kind) {
@@ -78,7 +79,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             loadSearchCache(items)
         }
     }
-    private fun loadSearchCache(items: List<MediaItem>) { val records=searchIndex.snapshot(items);_searchRecords.value=records;_indexProgress.value=records.size }
+    private val tagPrefs=app.getSharedPreferences("lumio_tags",0)
+    fun tags(item:MediaItem):String=tagPrefs.getString(item.uri.toString(),"").orEmpty()
+    fun setTags(item:MediaItem,tags:String){tagPrefs.edit().putString(item.uri.toString(),tags.trim()).apply();viewModelScope.launch(Dispatchers.IO){loadSearchCache(_items.value)}}
+    private fun loadSearchCache(items:List<MediaItem>){val records=searchIndex.snapshot(items);_indexProgress.value=records.size;_searchRecords.value=items.mapNotNull{item->val record=records[item.id];val tag=tags(item);if(record==null&&tag.isBlank())null else item.id to (record?:SearchRecord()).copy(text=(record?.text.orEmpty()+" "+tag).trim())}.toMap()}
     fun forgetIndex(items: List<MediaItem>) { viewModelScope.launch(Dispatchers.IO) { searchIndex.forget(items); loadSearchCache(_items.value.filterNot { it in items }) } }
 
     private val _items = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -86,6 +90,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _trash = MutableStateFlow<List<MediaItem>>(emptyList())
     val trash: StateFlow<List<MediaItem>> = _trash.asStateFlow()
+    private val _expiredTrash=MutableStateFlow<List<MediaItem>>(emptyList())
+    val expiredTrash=_expiredTrash.asStateFlow()
 
     private val _favs = MutableStateFlow(prefs.favorites())
     val favs: StateFlow<Set<Long>> = _favs.asStateFlow()
@@ -106,6 +112,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 _items.value = repo.load(false)
                 _trash.value = repo.load(true)
+                _expiredTrash.value=com.lumio.gallery.data.TrashRetention.review(getApplication<Application>(),_trash.value)
                 indexPhotos(_items.value)
             } catch (_: SecurityException) {
                 // permission not granted yet
@@ -157,6 +164,7 @@ fun scopeItems(scope: String, items: List<MediaItem>, favs: Set<Long>): List<Med
 }
 
 fun scopeTitle(scope: String, items: List<MediaItem>): String = when {
+    scope == "similar_time" -> "Similar by name and time"
     scope == "duplicates" -> "Duplicate photos"
     scope == "all" -> "Pictures"
     scope == "fav" -> "Favourites"

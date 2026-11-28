@@ -80,7 +80,7 @@ fun ScopeScreen(
     var options by remember { mutableStateOf(false) }
     var sortDialog by remember { mutableStateOf(false) }
     var slideshow by remember { mutableStateOf(false) }
-    val list = remember(items, favs, scope, albums, records,localQuery,order) { val l=vm.albumItems(scope, items, favs, records, albums).filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name"->l.sortedBy{it.name.lowercase()};else->l.sortedByDescending{it.dateMs}} }
+    val list = remember(items, favs, scope, albums, records,localQuery,order) { val l=vm.albumItems(scope, items, favs, records, albums).filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name A–Z"->l.sortedBy{it.name.lowercase()};"Name Z–A"->l.sortedByDescending{it.name.lowercase()};"Smallest"->l.sortedBy{it.size};"Largest"->l.sortedByDescending{it.size};else->l.sortedByDescending{it.dateMs}} }
     var adding by remember { mutableStateOf(false) }
     var addIds by remember { mutableStateOf(setOf<Long>()) }
     var creating by remember { mutableStateOf(false) }
@@ -92,7 +92,9 @@ fun ScopeScreen(
     var message by remember { mutableStateOf("") }
     var confirmPrivate by remember { mutableStateOf(false) }
     var targetAlbum by remember { mutableStateOf(false) }
+    var transferMode by remember { mutableStateOf("") };var transferItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) };var transferPath by remember { mutableStateOf("") }
     val coroutine = rememberCoroutineScope()
+    val movePermission=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){r->if(r.resultCode==android.app.Activity.RESULT_OK){val selection=transferItems;val path=transferPath;coroutine.launch{busy=true;try{val count=withContext(Dispatchers.IO){selection.count{m->runCatching{ctx.contentResolver.update(m.uri,android.content.ContentValues().apply{put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,path)},null,null)>0}.getOrDefault(false)}};message="Moved "+count+" of "+selection.size+" files";vm.refresh()}catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}}};transferItems=emptyList()}
     var awaitingRemoval by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val vaultDelete = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == android.app.Activity.RESULT_OK) vm.forgetIndex(awaitingRemoval)
@@ -145,7 +147,6 @@ fun ScopeScreen(
                     } }
                 }
                 if(searching) OutlinedTextField(localQuery,{localQuery=it},modifier=Modifier.fillMaxWidth().padding(12.dp),placeholder={Text("Search this album")},singleLine=true)
-                if(!isTab&&!searching&&list.isNotEmpty()) AsyncImage(list.first().uri,null,Modifier.fillMaxWidth().height(160.dp),contentScale=ContentScale.Crop)
                 if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
             }
             if (list.isEmpty()) {
@@ -158,9 +159,12 @@ fun ScopeScreen(
                     vm = vm,
                     selecting = selecting,
                     selected = selected,
-                    onClick = { if (selecting) toggle(it) else onOpen(it) },
+                    onClick = { if (selecting) toggle(it) else {vm.setSearchResults(list);onOpen(it)} },
                     onLongClick = { selecting = true; toggle(it) },
-                    onScrollDirection = { if(isTab && !selecting) setNavHidden(it) }
+                    onScrollDirection = { if(isTab && !selecting) setNavHidden(it) },
+                    cover=if(!isTab&&!searching&&!selecting)list.firstOrNull()else null,
+                    groupByDate=order=="Newest"||order=="Oldest",
+                    onDragSelect={selecting=true;selected=selected+it.id}
                 )
             }
         }
@@ -176,7 +180,7 @@ fun ScopeScreen(
             )
         }
     }
-    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Newest","Oldest","Name").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
+    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Newest","Oldest","Name A–Z","Name Z–A","Smallest","Largest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
     if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
         Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
@@ -190,9 +194,12 @@ fun ScopeScreen(
     }) { Text("Create") } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text("Cancel") } })
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
         ListItem(headlineContent={Text("Add to album")},modifier=Modifier.clickable{more=false;targetAlbum=true})
+        ListItem(headlineContent={Text("Copy to folder")},modifier=Modifier.clickable{more=false;transferMode="Copy"})
+        ListItem(headlineContent={Text("Move to folder")},modifier=Modifier.clickable{more=false;transferMode="Move"})
         ListItem(headlineContent={Text("Add to favourites")},modifier=Modifier.clickable{more=false;vm.toggleFav(selected);exitSelection()})
         ListItem(headlineContent={Text("Move to private album")},modifier=Modifier.clickable{more=false;confirmPrivate=true})
     }
+    if(transferMode.isNotEmpty())AlertDialog(onDismissRequest={transferMode=""},title={Text(transferMode+" to folder")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){items.filter{it.relativePath.isNotBlank()}.distinctBy{it.relativePath}.forEach{a->ListItem(headlineContent={Text(a.bucketName)},supportingContent={Text(a.relativePath)},modifier=Modifier.clickable{val mode=transferMode;val selection=chosen;transferMode="";if(mode=="Move"){transferItems=selection;transferPath=a.relativePath;runCatching{movePermission.launch(IntentSenderRequest.Builder(android.provider.MediaStore.createWriteRequest(ctx.contentResolver,selection.map{it.uri}).intentSender).build())}.onFailure{message="Move permission unavailable"}}else coroutine.launch{busy=true;try{val count=withContext(Dispatchers.IO){selection.count{m->runCatching{com.lumio.gallery.data.writeMedia(ctx,m.name,m.mime,a.relativePath){out->ctx.contentResolver.openInputStream(m.uri)?.use{it.copyTo(out)}?:error("Cannot read file")}}.isSuccess}};message="Copied "+count+" of "+selection.size+" files";vm.refresh()}finally{busy=false}};exitSelection()})}}},confirmButton={TextButton(onClick={transferMode=""}){Text("Cancel")}})
     if(targetAlbum) AlertDialog(onDismissRequest={targetAlbum=false},title={Text("Add to album")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())) { albums.filter{it.kind=="album"}.forEach{a->ListItem(headlineContent={Text(a.name)},modifier=Modifier.clickable{vm.addToAlbum(a.id,chosen.map{it.uri.toString()}.toSet());targetAlbum=false;exitSelection()})};if(albums.none{it.kind=="album"})Text("Create an Album first") }},confirmButton={TextButton(onClick={targetAlbum=false}){Text("Close")}})
     if(confirmPrivate) AlertDialog(onDismissRequest={confirmPrivate=false},title={Text("Move to private album?")},text={Text("Encrypt selected media with your device lock, then confirm removal of the originals. If you cancel removal, encrypted copies are retained.")},confirmButton={TextButton(onClick={
         confirmPrivate=false;val activity=ctx as? FragmentActivity;val selection=chosen

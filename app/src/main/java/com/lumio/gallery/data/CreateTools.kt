@@ -38,14 +38,21 @@ object CreateTools {
     private fun crop(canvas: Canvas,b: Bitmap,rect: Rect) { val scale=maxOf(rect.width().toFloat()/b.width,rect.height().toFloat()/b.height); val sw=(rect.width()/scale).toInt().coerceAtLeast(1); val sh=(rect.height()/scale).toInt().coerceAtLeast(1); val x=(b.width-sw)/2; val y=(b.height-sh)/2; canvas.drawBitmap(b,Rect(x,y,x+sw,y+sh),rect,Paint(Paint.FILTER_BITMAP_FLAG)) }
     private fun frame(context: Context, item: MediaItem, side: Int): Bitmap { val src=readBitmap(context,item.uri,side*2); val b=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888); Canvas(b).apply { drawColor(Color.BLACK); fit(this,src,Rect(0,0,side,side)) }; src.recycle(); return b }
     private fun gif(context: Context, photos: List<MediaItem>, out: OutputStream, delay: Int) {
+        gifFrames(photos.size,out,delay){i,side->frame(context,photos[i],side)}
+    }
+    fun videoGif(context:Context,item:MediaItem,start:Long,end:Long,speed:Float,reverse:Boolean):Uri {
+        require(end>start);val count=((end-start)/120).toInt().coerceIn(2,100);val r=android.media.MediaMetadataRetriever()
+        try{r.setDataSource(context,item.uri);return writeMedia(context,"Lumio_"+System.currentTimeMillis()+".gif","image/gif","Pictures/Lumio"){out->gifFrames(count,out,((end-start).toFloat()/count/speed).toInt().coerceAtLeast(20)){i,side->val n=if(reverse)count-1-i else i;val src=r.getFrameAtTime((start+(end-start)*n/count)*1000,android.media.MediaMetadataRetriever.OPTION_CLOSEST)?:error("Frame unavailable");val b=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888);Canvas(b).apply{drawColor(Color.BLACK);fit(this,src,Rect(0,0,side,side))};src.recycle();b}}}finally{r.release()}
+    }
+    private fun gifFrames(count:Int,out:OutputStream,delay:Int,load:(Int,Int)->Bitmap) {
         fun byte(v:Int)=out.write(v and 255)
         fun short(v:Int){byte(v);byte(v shr 8)}
         val side=480
         out.write("GIF89a".toByteArray()); short(side);short(side);byte(0xf7);byte(0);byte(0)
         for(i in 0..255){byte(((i shr 5) and 7)*255/7);byte(((i shr 2) and 7)*255/7);byte((i and 3)*255/3)}
         byte(0x21);byte(0xff);byte(11);out.write("NETSCAPE2.0".toByteArray());byte(3);byte(1);short(0);byte(0)
-        for(photo in photos){
-            val b=frame(context,photo,side);val pixels=IntArray(side*side);b.getPixels(pixels,0,side,0,0,side,side);b.recycle()
+        for(i in 0 until count){
+            val b=load(i,side);val pixels=IntArray(side*side);b.getPixels(pixels,0,side,0,0,side,side);b.recycle()
             byte(0x21);byte(0xf9);byte(4);byte(4);short((delay/10).coerceAtLeast(2));byte(0);byte(0)
             byte(0x2c);short(0);short(0);short(side);short(side);byte(0);byte(8)
             val block=ByteArray(255);var count=0;var bits=0;var accumulator=0
