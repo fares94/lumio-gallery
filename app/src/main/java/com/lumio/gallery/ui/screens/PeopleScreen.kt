@@ -36,6 +36,7 @@ fun PeopleScreen(
 ) {
     val people by vm.people.collectAsState()
     val person = people.firstOrNull { it.id == personId }
+    var choosingFace by remember { mutableStateOf<List<PersonFace>>(emptyList()) }
     var query by remember { mutableStateOf("") }
     var naming by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -57,7 +58,7 @@ fun PeopleScreen(
                     items(matches, key = { it.id }) { group ->
                         ListItem(
                             headlineContent = { Text(group.name.ifBlank { "Unnamed person" }) },
-                            supportingContent = { Text("${group.faces.distinctBy { it.item.id }.size} photos") },
+                            supportingContent = { Text("${group.faces.distinctBy { it.item.uri }.size} photos") },
                             leadingContent = { FaceThumbnail(group.faces.first()) },
                             modifier = Modifier.clickable { onPerson(group.id) }
                         )
@@ -65,17 +66,21 @@ fun PeopleScreen(
                 }
             }
         } else if (person != null) {
-            val media = remember(person) { person.faces.map { it.item }.distinctBy { it.id } }
+            val photos = remember(person) { person.faces.groupBy { it.item.uri }.values.toList() }
+            val media = remember(photos) { photos.map { it.first().item } }
             Row(Modifier.padding(horizontal = 12.dp)) {
                 TextButton(onClick = { name = person.name; naming = true }) { Text("Set name") }
                 TextButton(enabled = people.size > 1, onClick = { merging = true }) { Text("Merge with person") }
             }
             LazyColumn {
-                items(person.faces, key = { it.id }) { face ->
+                items(photos, key = { it.first().item.uri.toString() }) { faces ->
+                    val face = faces.first()
                     ListItem(
                         headlineContent = { Text(face.item.name) },
                         leadingContent = { FaceThumbnail(face) },
-                        trailingContent = { TextButton(onClick = { correcting = face }) { Text("Correct") } },
+                        trailingContent = { TextButton(onClick = {
+                            if (faces.size == 1) correcting = face else choosingFace = faces
+                        }) { Text("Correct") } },
                         modifier = Modifier.clickable {
                             vm.setDisplayedItems("person_$personId", media)
                             onOpen(face.item)
@@ -93,6 +98,22 @@ fun PeopleScreen(
         text = { OutlinedTextField(name, { name = it }, singleLine = true) },
         confirmButton = { TextButton(onClick = { vm.namePerson(person.id, name); naming = false }) { Text("Save") } },
         dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } }
+    )
+    if (choosingFace.isNotEmpty()) AlertDialog(
+        onDismissRequest = { choosingFace = emptyList() },
+        title = { Text("Choose face to correct") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                items(choosingFace, key = { it.id }) { face ->
+                    ListItem(
+                        headlineContent = { Text("Face ${choosingFace.indexOf(face) + 1}") },
+                        leadingContent = { FaceThumbnail(face) },
+                        modifier = Modifier.clickable { choosingFace = emptyList(); correcting = face }
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { choosingFace = emptyList() }) { Text("Cancel") } }
     )
     if ((merging || correcting != null) && person != null) {
         val face = correcting

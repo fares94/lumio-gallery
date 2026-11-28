@@ -39,6 +39,8 @@ class ChargingIndexTest {
             val cameraItem = items.single { it.uri.lastPathSegment == camera.lastPathSegment }
             shell("dumpsys battery unplug")
             shell("dumpsys battery set status 3")
+            val unplugDeadline = SystemClock.elapsedRealtime() + 5_000
+            while (isCharging(context) && SystemClock.elapsedRealtime() < unplugDeadline) SystemClock.sleep(100)
             assertFalse(isCharging(context))
             IndexWorker.invalidate(context)
             IndexWorker.schedule(context)

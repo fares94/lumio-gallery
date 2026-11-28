@@ -128,7 +128,11 @@ fun ScopeScreen(
     val (albumOptions, coverDialog) = albumMenuOptions(
         vm, scope, coverPhotos, pinEligible = !isTab && (album != null || scope.startsWith("bucket_") || scope == "all" || scope == "fav")
     )
-    val scrollAlbumHeader = !isTab && !selecting && !searching && list.isNotEmpty()
+    val allSelected = list.isNotEmpty() && selected.size == list.size
+    fun toggleAll() {
+        selected = if (allSelected) emptySet() else list.map { it.id }.toSet()
+    }
+    val scrollAlbumHeader = !isTab && !searching && list.isNotEmpty()
     val albumHeader: @Composable () -> Unit = {
         TabHeader(
             title = album?.name ?: scopeTitle(scope, items),
@@ -159,15 +163,8 @@ fun ScopeScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            if (selecting) {
-                SelectionTopBar(
-                    count = selected.size,
-                    allSelected = list.isNotEmpty() && selected.size == list.size,
-                    onToggleAll = {
-                        selected = if (selected.size == list.size) emptySet() else list.map { it.id }.toSet()
-                    },
-                    onCancel = { exitSelection() }
-                )
+            if (selecting && isTab) {
+                SelectionTopBar(selected.size, allSelected, ::toggleAll, ::exitSelection)
             } else {
                 if (!scrollAlbumHeader) albumHeader()
                 if(searching) OutlinedTextField(localQuery,{localQuery=it},modifier=Modifier.fillMaxWidth().padding(12.dp),placeholder={Text("Search this album")},singleLine=true)
@@ -186,7 +183,7 @@ fun ScopeScreen(
                     onClick = { if (selecting) toggle(it) else {vm.setDisplayedItems(scope, list);onOpen(it)} },
                     onLongClick = { selecting = true; toggle(it) },
                     onScrollDirection = { if(isTab && !selecting) setNavHidden(it) },
-                    cover = if (!isTab && !searching && !selecting) covers.coverFor(scope, albumItems) ?: list.firstOrNull() else null,
+                    cover = if (!isTab && !searching) covers.coverFor(scope, albumItems) ?: list.firstOrNull() else null,
                     groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
                     onDragSelect={selecting=true;selected=selected+it.id},
                     header = if (scrollAlbumHeader) albumHeader else null
@@ -194,6 +191,11 @@ fun ScopeScreen(
             }
         }
         if (selecting) {
+            if (!isTab) {
+                Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()) {
+                    SelectionTopBar(selected.size, allSelected, ::toggleAll, ::exitSelection)
+                }
+            }
             SelectionBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enabled = selected.isNotEmpty(),

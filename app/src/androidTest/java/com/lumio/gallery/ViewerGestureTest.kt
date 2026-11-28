@@ -30,6 +30,8 @@ class ViewerGestureTest {
         var opened = 0
         var closed = 0
         var left = 0
+        var revealSamples = 0
+        var dismissSamples = 0
         compose.setContent {
             val context = LocalContext.current
             val adjustments = remember { ViewerAdjustments(context, null) }
@@ -44,7 +46,11 @@ class ViewerGestureTest {
                             else -> left++
                         }
                     },
-                    onLevel = { _, _ -> }
+                    onLevel = { _, _ -> },
+                    onPanelDrag = { delta ->
+                        if (delta < 0 && !details) revealSamples++
+                        if (delta > 0 && details) dismissSamples++
+                    }
                 )
             )
         }
@@ -55,6 +61,8 @@ class ViewerGestureTest {
             assertEquals(1, opened)
             assertEquals(1, closed)
             assertEquals(0, left)
+            org.junit.Assert.assertTrue(revealSamples > 1)
+            org.junit.Assert.assertTrue(dismissSamples > 1)
         }
         viewer.performTouchInput { swipeDown() }
         compose.runOnIdle { assertEquals(1, left) }

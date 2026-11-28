@@ -1,5 +1,6 @@
 package com.lumio.gallery
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -8,13 +9,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -29,6 +33,27 @@ class CollageInsetsTest {
 
     @Test fun lightToolbarFits() = verifyToolbar(dark = false)
     @Test fun darkToolbarFits() = verifyToolbar(dark = true)
+
+    @Test fun modalToolbarStaysReachableAndSystemBackAsksBeforeDiscarding() {
+        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
+        val exited = mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                if (!exited.value) CollageScreen(emptyList(), onClose = { exited.value = true }, onSaved = {}, asDialog = true)
+            }
+        }
+        val labels = listOf("Layout", "Background", "Border", "Aspect ratio")
+        labels.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        compose.onNodeWithText("Layout").performClick()
+        compose.onNodeWithText("Freeform").performClick()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Are you sure you want to discard your changes?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Freeform").assertIsSelected()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Discard").performClick()
+        compose.runOnIdle { assertTrue(exited.value) }
+    }
 
     private fun verifyToolbar(dark: Boolean) {
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }

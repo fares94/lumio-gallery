@@ -33,7 +33,7 @@ object IndexUpdates {
     fun changed() = revision.update { it + 1 }
 }
 
-private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 4) {
+private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 5) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
@@ -72,7 +72,12 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         db.execSQL("CREATE TABLE records (k TEXT PRIMARY KEY, uri TEXT NOT NULL, words TEXT NOT NULL, hash INTEGER, exact TEXT NOT NULL, smart INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX uri_idx ON records(uri)")
         createPeopleTables(db)
+        trackManualFaceEdits(db)
         createFailures(db)
+    }
+
+    private fun trackManualFaceEdits(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE people ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -82,6 +87,7 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         }
         if (oldVersion < 3) migrateEncryptedIndex(db, encryption)
         if (oldVersion < 4) createFailures(db)
+        if (oldVersion < 5) trackManualFaceEdits(db)
     }
 }
 
@@ -231,6 +237,7 @@ class OfflineSearchIndex(private val context: Context) {
     internal suspend fun index(item: MediaItem, models: SmartModels): Boolean {
         if (!item.isIndexable()) return false
         val cached = cached(item)
+        if (cached?.second == 1) return true
         val old = cached?.first ?: legacy(item)
         val rebuildVisualOnly = cached?.second == 2
         suspend fun checkCharging() { currentCoroutineContext().ensureActive(); if(!isCharging(context)) throw CancellationException("Charging stopped") }
@@ -308,17 +315,19 @@ class OfflineSearchIndex(private val context: Context) {
         try {
             // Serialize with index removal after a media file enters the private album.
             if (!stillAvailable(item)) return false
+            if (database.rawQuery("SELECT 1 FROM records WHERE k=? AND smart=1", arrayOf(k)).use { it.moveToFirst() }) return true
+            val uri = uriKey(item)
             val values = ContentValues().apply {
                 put("k", k)
-                put("uri", uriKey(item))
+                put("uri", uri)
                 put("words", encryption.encode("words", words.filter { it.isNotBlank() }.joinToString(" ").toByteArray()))
                 hash?.let { put("hash", encryption.encode("hash", encodeLong(it))) }
                 put("exact", exact)
                 put("smart", 1)
             }
             if (database.update("records", values, "k=?", arrayOf(k)) == 0) database.insertOrThrow("records", null, values)
-            peopleMatcher.addFaces(database, k, faces)
-            if (exact.isNotEmpty() && database.delete("records", "uri=? AND k!=?", arrayOf(uriKey(item), k)) > 0) {
+            peopleMatcher.addFaces(database, k, uri, exact, faces)
+            if (exact.isNotEmpty() && database.delete("records", "uri=? AND k!=?", arrayOf(uri, k)) > 0) {
                 deleteEmptyPeople(database)
                 faceEdits.incrementAndGet()
             }
@@ -339,6 +348,36 @@ class OfflineSearchIndex(private val context: Context) {
         } == true
     }.getOrDefault(false)
 
+    internal suspend fun repairPeople() {
+        val settings = context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
+        if (settings.getBoolean("faces_repaired_v1", false)) return
+        val database = db.writableDatabase
+        val coroutine = currentCoroutineContext()
+        var lastBatteryCheck = 0L
+        fun checkActive() {
+            coroutine.ensureActive()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastBatteryCheck > 400) {
+                if (!isCharging(context)) throw CancellationException("Charging stopped")
+                lastBatteryCheck = now
+            }
+        }
+        database.beginTransactionNonExclusive()
+        val changed = try {
+            val repaired = peopleMatcher.repair(database, ::checkActive)
+            checkActive()
+            database.setTransactionSuccessful()
+            repaired
+        } finally {
+            database.endTransaction()
+        }
+        settings.edit().putBoolean("faces_repaired_v1", true).apply()
+        if (changed) {
+            faceEdits.incrementAndGet()
+            IndexUpdates.changed()
+        }
+    }
+
     fun people(items: List<MediaItem>): List<Person> {
         val byKey = items.filter { it.isIndexable() }.associateBy(::key)
         val faces = linkedMapOf<Long, Pair<String, MutableList<PersonFace>>>()
@@ -357,7 +396,10 @@ class OfflineSearchIndex(private val context: Context) {
     }
 
     fun namePerson(id: Long, name: String) {
-        db.writableDatabase.update("people", ContentValues().apply { put("name", encryption.encode("person", name.trim().take(100).toByteArray())) }, "id=?", arrayOf(id.toString()))
+        db.writableDatabase.update("people", ContentValues().apply {
+            put("name", encryption.encode("person", name.trim().take(100).toByteArray()))
+            put("reviewed", 1)
+        }, "id=?", arrayOf(id.toString()))
         IndexUpdates.changed()
     }
 
@@ -367,6 +409,8 @@ class OfflineSearchIndex(private val context: Context) {
         database.beginTransaction()
         try {
             val person = to ?: newPerson(database, encryption)
+            database.update("people", ContentValues().apply { put("reviewed", 1) }, "id IN (?,?)",
+                arrayOf(from.toString(), person.toString()))
             val where = if (face == null) "person=?" else "person=? AND id=?"
             val args = if (face == null) arrayOf(from.toString()) else arrayOf(from.toString(), face.toString())
             database.update("faces", ContentValues().apply { put("person", person) }, where, args)

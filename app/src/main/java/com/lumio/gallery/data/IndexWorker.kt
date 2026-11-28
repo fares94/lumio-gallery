@@ -60,12 +60,16 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         val checkpoint = applicationContext.getSharedPreferences("lumio_index_generation_v3", Context.MODE_PRIVATE)
                         val generation = "camera-screenshots:" + repository.generation().toSortedMap() + ":" +
                             checkpoint.getLong("revision", 0)
-                        if (checkpoint.getString("completed", null) == generation) return@async false
+                        if (checkpoint.getString("completed", null) == generation) {
+                            index.repairPeople()
+                            return@async false
+                        }
                         val media = repository.load(false)
                         if (checkpoint.getString("pruned", null) != generation) {
                             index.pruneOutsideScope(media)
                             checkpoint.edit().putString("pruned", generation).apply()
                         }
+                        index.repairPeople()
                         val pending = ArrayDeque(index.pending(media))
                         var anotherAttempt = false
                         if (pending.isNotEmpty()) SmartModels(applicationContext).use { models ->

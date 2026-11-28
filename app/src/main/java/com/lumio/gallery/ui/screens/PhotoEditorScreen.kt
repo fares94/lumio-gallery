@@ -189,12 +189,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     if (slideshow) AlbumSlideshow(photos, startId = item.id) { slideshow = false }
     if (collage) CollageDialog(listOf(item.uri), { collage = false }, onSaved)
 
-    if (confirmExit) AlertDialog(
-        onDismissRequest = { confirmExit = false },
-        title = { Text("Discard changes?") },
-        confirmButton = { TextButton(onClick = onBack) { Text("Discard") } },
-        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Cancel") } }
-    )
+    if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onBack)
     if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})
 }
 

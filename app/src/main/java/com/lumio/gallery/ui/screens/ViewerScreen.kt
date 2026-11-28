@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,6 +90,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +105,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -183,29 +186,21 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     DisposableEffect(adjustments) { onDispose { adjustments.restoreBrightness() } }
     var level by remember { mutableStateOf<Pair<ViewerSwipe, Float>?>(null) }
     var hideLevel by remember { mutableStateOf<Job?>(null) }
-    val navigate by rememberUpdatedState<(Boolean) -> Unit> { up ->
-        if (up) showInfo = true else if (showInfo) showInfo = false else onBack()
-    }
-    val detailsSlop = with(LocalDensity.current) { 60.dp.toPx() }
-    val detailsScroll = remember(detailsSlop) {
-        object : NestedScrollConnection {
-            private var pull = 0f
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput) return Offset.Zero
-                pull = if (available.y > 0) pull + available.y else 0f
-                if (pull >= detailsSlop) {
-                    pull = 0f
-                    showInfo = false
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                pull = 0f
-                return Velocity.Zero
+    var panelProgress by remember { mutableFloatStateOf(0f) }
+    val panelVisible by remember { derivedStateOf { showInfo || panelProgress > 0f } }
+    var panelAnimation by remember { mutableStateOf<Job?>(null) }
+    fun setInfo(open: Boolean) {
+        showInfo = open
+        panelAnimation?.cancel()
+        val target = if (open) 1f else 0f
+        if (panelProgress != target) panelAnimation = coroutine.launch {
+            animate(panelProgress, target, animationSpec = androidx.compose.animation.core.tween(220)) { value, _ ->
+                panelProgress = value
             }
         }
+    }
+    val navigate by rememberUpdatedState<(Boolean) -> Unit> { up ->
+        if (up || showInfo) setInfo(up) else onBack()
     }
     var keepScreenOn by remember { mutableStateOf(true) }
     var videoMenu by remember { mutableStateOf(false) }
@@ -254,7 +249,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             }
         }
     }
-    BackHandler(showInfo) { showInfo=false }
+    BackHandler(showInfo) { setInfo(false) }
     var pendingTrash by remember { mutableStateOf<MediaItem?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) pendingTrash?.let { vm.recordTrash(listOf(it)) }
@@ -262,6 +257,45 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         vm.refresh()
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val panelHeight = maxHeight / 2f
+    val panelPixels = with(LocalDensity.current) { panelHeight.toPx().coerceAtLeast(1f) }
+    val detailsSlop = with(LocalDensity.current) { 60.dp.toPx() }
+    fun dragPanel(distance: Float) {
+        panelAnimation?.cancel()
+        val anchor = if (showInfo) 1f else 0f
+        panelProgress = (anchor - distance / panelPixels).coerceIn(0f, 1f)
+    }
+    val dragPanelLatest by rememberUpdatedState<(Float) -> Unit>(::dragPanel)
+    val settlePanelLatest by rememberUpdatedState<(Boolean) -> Unit>(::setInfo)
+    val detailsScroll = remember(detailsSlop) {
+        object : NestedScrollConnection {
+            private var pull = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || pull <= 0f || available.y >= 0f) return Offset.Zero
+                val used = available.y.coerceAtLeast(-pull)
+                pull += used
+                dragPanelLatest(pull)
+                return Offset(0f, used)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                pull += available.y
+                dragPanelLatest(pull)
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pull == 0f) return Velocity.Zero
+                val dismiss = pull >= detailsSlop
+                pull = 0f
+                settlePanelLatest(!dismiss)
+                return available
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().background(if (showInfo) MaterialTheme.colorScheme.background else Color.Black)) {
     Box(
         Modifier.weight(1f).background(Color.Black).viewerVerticalSwipes(
@@ -271,22 +305,24 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                 level = action to value
                 hideLevel?.cancel()
                 hideLevel = coroutine.launch { delay(850); level = null }
-            }
+            },
+            onPanelDrag = { dragPanelLatest(it) },
+            onPanelDragCancelled = { settlePanelLatest(showInfo) }
         )
     ) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !zoomed && !showInfo,
+            userScrollEnabled = !zoomed && !panelVisible,
             key = { list[it].id },
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = list[page]
-            val onTap = { if (showInfo) showInfo = false else { chromeVisible = !chromeVisible; level = null } }
+            val onTap = { if (panelVisible) setInfo(false) else { chromeVisible = !chromeVisible; level = null } }
             val onZoomed = { value: Boolean -> if (pagerState.currentPage == page) zoomed = value }
             if (item.isVideo) {
                 VideoPage(
                     item, active = pagerState.settledPage == page,
-                    controlsVisible = !showInfo && chromeVisible, keepScreenOn = keepScreenOn,
+                    controlsVisible = !panelVisible && chromeVisible, keepScreenOn = keepScreenOn,
                     allowZoom = !showInfo, onTap = onTap, onZoomed = onZoomed
                 )
             } else {
@@ -294,7 +330,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             }
         }
 
-        if (!showInfo && chromeVisible && current?.isVideo == true) {
+        if (!panelVisible && chromeVisible && current?.isVideo == true) {
             level?.let { (action, value) ->
                 val volume = action == ViewerSwipe.VOLUME
                 Surface(
@@ -312,7 +348,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             }
         }
 
-        if (!showInfo && chromeVisible) {
+        if (!panelVisible && chromeVisible) {
         IconButton(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp)
@@ -333,7 +369,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                     val wallpaperLabel = stringResource(R.string.menu_wallpaper)
                     val options = buildList<Pair<String, () -> Unit>> {
                         add(gifLabel to { gifDialog = true })
-                        add(detailsLabel to { showInfo = true })
+                        add(detailsLabel to { setInfo(true) })
                         if (current.isVideo) {
                             add(keepLabel to { keepScreenOn = !keepScreenOn })
                             add(openLabel to {
@@ -393,7 +429,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                         Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
                     }
                     IconButton(onClick = { onEdit(current) }) { Icon(Icons.Outlined.Edit, "Edit", tint = Color.White) }
-                    IconButton(onClick = { showInfo = true }) {
+                    IconButton(onClick = { setInfo(true) }) {
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }
                     IconButton(onClick = {
@@ -408,11 +444,17 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     }
 
     }
-    if (showInfo && current != null) {
+    if (panelVisible && current != null) {
         val m=current
         val details by androidx.compose.runtime.produceState(emptyList<String>(),m.uri) { value=withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(android.provider.MediaStore.setRequireOriginal(m.uri))?.use { stream -> val ex=androidx.exifinterface.media.ExifInterface(stream); listOfNotNull(ex.getAttribute("Model"),ex.getAttribute("LensModel"),ex.getAttribute("FocalLength")?.let{"Focal length: $it"},ex.getAttribute("PhotographicSensitivity")?.let{"ISO $it"},ex.getAttribute("FNumber")?.let{"F/$it"},ex.getAttribute("ExposureTime")?.let{"Exposure: $it s"},ex.latLong?.let{"GPS: ${it[0]}, ${it[1]}"}) }.orEmpty() }.getOrDefault(emptyList()) } }
-        Column(Modifier.fillMaxWidth().weight(1f).nestedScroll(detailsScroll).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            IconButton(onClick={showInfo=false}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+        Column(
+            Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
+                val fullHeight = panelHeight.roundToPx().coerceAtMost(constraints.maxHeight)
+                val panel = measurable.measure(constraints.copy(minHeight = fullHeight, maxHeight = fullHeight))
+                layout(panel.width, (fullHeight * panelProgress).roundToInt()) { panel.placeRelative(0, 0) }
+            }.nestedScroll(detailsScroll).verticalScroll(rememberScrollState()).navigationBarsPadding()
+        ) {
+            IconButton(onClick={setInfo(false)}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
             Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text(Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG)))
                 Text(m.name);Text(m.bucketName);Text("${m.width} × ${m.height} · ${"%.2f".format(m.size/1024f/1024f)} MB · ${m.mime}")
@@ -462,6 +504,8 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             dismissButton = { TextButton(onClick = { editDate = false }) { Text("Cancel") } }
         )
     }
+    }
+
     }
 
     if (gifDialog && current != null) GifDialog(listOf(current), { gifDialog = false }, { vm.refresh(); gifDialog = false })
@@ -630,8 +674,8 @@ internal fun ZoomVideo(
     var scale by remember(player) { mutableFloatStateOf(1f) }
     var offset by remember(player) { mutableStateOf(Offset.Zero) }
     var animation by remember(player) { mutableStateOf<Job?>(null) }
-    LaunchedEffect(active, allowZoom) {
-        if (!active || !allowZoom) {
+    LaunchedEffect(active) {
+        if (!active) {
             animation?.cancel()
             scale = 1f
             offset = Offset.Zero

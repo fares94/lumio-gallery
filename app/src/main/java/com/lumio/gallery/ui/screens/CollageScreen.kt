@@ -74,6 +74,7 @@ internal fun CollageDialog(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () -> Unit, asDialog: Boolean = false) {
     val context = LocalContext.current
     val coroutine = rememberCoroutineScope()
@@ -165,8 +166,9 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
         (backgroundSource == null || background != null)
     val editor: @Composable () -> Unit = {
         Surface(Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                val panelHeight = minOf(190.dp, maxHeight * .42f)
+            val safeInsets = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safeInsets)) {
+                val panelHeight = minOf(190.dp, maxHeight * .36f)
                 Column(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -445,12 +447,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
             confirmButton = { TextButton(onClick = { export = null }) { Text("Cancel") } }
         )
     }
-    if (confirmExit) AlertDialog(
-        onDismissRequest = { confirmExit = false },
-        title = { Text("Discard changes?") },
-        confirmButton = { TextButton(onClick = onClose) { Text("Discard") } },
-        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Cancel") } }
-    )
+    if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onClose)
 }
 
 @Composable
