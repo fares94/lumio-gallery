@@ -9,7 +9,7 @@ import org.junit.Test
 
 class IndexQueueTest {
     @Test fun laterImagesAreIndexedAfterAnErrorAt231() = runBlocking {
-        val pending = ArrayDeque(1..240)
+        val pending = ArrayDeque((1..240).toList())
         val indexed = mutableListOf<Int>()
         var deferred = 0
         while (pending.isNotEmpty()) {
