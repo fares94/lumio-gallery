@@ -279,7 +279,7 @@ fun MediaGrid(
     onScrollDirection: (Boolean) -> Unit = {},
     cover: MediaItem? = null,
     groupByDate: Boolean = true,
-    onDragSelect: ((MediaItem) -> Unit)? = null,
+    onDragSelect: ((Set<Long>) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     badge: (MediaItem) -> String? = { null }
 ) {
@@ -288,7 +288,8 @@ fun MediaGrid(
     val state = rememberLazyGridState()
     val dragSelect by rememberUpdatedState(onDragSelect)
     val scrollDirection by rememberUpdatedState(onScrollDirection)
-    val itemMap=remember(items){items.associateBy{it.id}}
+    val displayedIds = remember(items) { items.map { it.id } }
+    val currentSelection by rememberUpdatedState(selected)
     val coroutine = rememberCoroutineScope()
     var upward by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
@@ -304,7 +305,7 @@ fun MediaGrid(
         state = state,
         columns = GridCells.Fixed(cols),
         modifier = Modifier.fillMaxSize().then(
-            if (onDragSelect != null) Modifier.dragSelectGrid(state, coroutine, itemMap) { dragSelect?.invoke(it) }
+            if (onDragSelect != null) Modifier.dragSelectGrid(state, coroutine, displayedIds, { currentSelection }) { dragSelect?.invoke(it) }
             else Modifier
         ).pinchColumns(cols, 2, 7) {
             cols = it

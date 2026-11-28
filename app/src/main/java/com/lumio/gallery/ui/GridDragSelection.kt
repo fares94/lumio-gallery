@@ -11,36 +11,41 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import com.lumio.gallery.data.MediaItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
 
 internal fun Modifier.dragSelectGrid(
     state: LazyGridState,
     scope: CoroutineScope,
-    media: Map<Long, MediaItem>,
-    select: (MediaItem) -> Unit
-) = pointerInput(state, media) {
+    ids: List<Long>,
+    selected: () -> Set<Long>,
+    select: (Set<Long>) -> Unit
+) = pointerInput(state, ids) {
+    val positions = ids.withIndex().associate { it.value to it.index }
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-        fun itemAt(point: Offset): MediaItem? {
+        fun positionAt(point: Offset): Int? {
             val hit = state.layoutInfo.visibleItemsInfo.firstOrNull {
                 it.key is Long && point.x >= it.offset.x && point.x < it.offset.x + it.size.width &&
                     point.y >= it.offset.y && point.y < it.offset.y + it.size.height
             }
-            return (hit?.key as? Long)?.let(media::get)
+            return (hit?.key as? Long)?.let(positions::get)
         }
         var point = longPress.position
-        val first = itemAt(point) ?: return@awaitEachGesture
-        val visited = mutableSetOf(first.id)
-        select(first)
+        val anchor = positionAt(point) ?: return@awaitEachGesture
+        val baseline = selected().toSet()
+        var endpoint = anchor
+        select(dragRange(ids, baseline, anchor, endpoint))
         val edge = minOf(72.dp.toPx(), size.height / 4f).coerceAtLeast(1f)
         val maxSpeed = 700.dp.toPx()
         fun pick(position: Offset) {
-            itemAt(position)?.let { if (visited.add(it.id)) select(it) }
+            val next = positionAt(position) ?: return
+            if (next != endpoint) {
+                endpoint = next
+                select(dragRange(ids, baseline, anchor, endpoint))
+            }
         }
         val autoScroll = scope.launch {
             var previous = 0L
@@ -66,14 +71,15 @@ internal fun Modifier.dragSelectGrid(
                 val change = event.changes.firstOrNull { it.id == longPress.id } ?: break
                 change.consume()
                 if (!change.pressed) break
-                val destination = change.position
-                val delta = destination - point
-                val steps = ceil(delta.getDistance() / 8.dp.toPx()).toInt().coerceIn(1, 160)
-                for (i in 1..steps) pick(point + delta * (i.toFloat() / steps))
-                point = destination
+                point = change.position
+                pick(point)
             }
         } finally {
             autoScroll.cancel()
         }
     }
 }
+
+
+internal fun dragRange(ids: List<Long>, baseline: Set<Long>, anchor: Int, endpoint: Int): Set<Long> =
+    baseline + ids.subList(minOf(anchor, endpoint), maxOf(anchor, endpoint) + 1)

@@ -28,32 +28,38 @@ import org.junit.Test
 class GalleryGestureTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun heldDragSelectsAcrossColumnsAndRowsWithoutToggling() {
-        val items = (1L..24).map(::fixture)
-        val selected = mutableListOf<Long>()
+    @Test fun dragFromRowOneToRowFiveSelectsFullRangeAndShrinksBackToRowThree() {
+        val ids = (1L..24).toList()
+        val baseline = setOf(1L, 23L)
+        val selections = mutableListOf<Set<Long>>()
         compose.setContent {
             val state = rememberLazyGridState()
             val coroutine = rememberCoroutineScope()
             LazyVerticalGrid(
                 GridCells.Fixed(4),
-                Modifier.fillMaxSize().testTag("media").dragSelectGrid(state, coroutine, items.associateBy { it.id }) {
-                    selected.add(it.id)
+                Modifier.fillMaxSize().testTag("media").dragSelectGrid(state, coroutine, ids, { baseline }) {
+                    selections.add(it)
                 },
                 state = state
             ) {
-                items(items, key = { it.id }) { Box(Modifier.aspectRatio(1f)) }
+                items(ids, key = { it }) { Box(Modifier.aspectRatio(1f)) }
             }
         }
         compose.onNodeWithTag("media").performTouchInput {
-            val row = width / 8f
-            down(Offset(row, row))
+            val halfCell = width / 8f
+            down(Offset(3 * halfCell, halfCell))
             advanceEventTime(700L)
-            moveTo(Offset(7 * row, row))
-            moveTo(Offset(7 * row, row * 3))
-            moveTo(Offset(7 * row, row))
+            moveTo(Offset(halfCell, 9 * halfCell))
+            moveTo(Offset(halfCell, 5 * halfCell))
             up()
         }
-        compose.runOnIdle { assertEquals(listOf(1L, 2L, 3L, 4L, 8L), selected) }
+        compose.runOnIdle {
+            assertEquals(listOf(
+                baseline + 2L,
+                baseline + (2L..17L),
+                baseline + (2L..9L)
+            ), selections)
+        }
     }
 
     @Test fun slideshowStartsCleanAndTapTogglesControls() {

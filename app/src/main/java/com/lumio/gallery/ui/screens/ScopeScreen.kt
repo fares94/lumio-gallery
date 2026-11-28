@@ -181,7 +181,7 @@ fun ScopeScreen(
                     onScrollDirection = { if(isTab && !selecting) setNavHidden(it) },
                     cover = if (!isTab && !searching) covers.coverFor(scope, albumItems) ?: list.firstOrNull() else null,
                     groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
-                    onDragSelect={selecting=true;selected=selected+it.id},
+                    onDragSelect = { selecting = true; selected = it },
                     header = if (scrollAlbumHeader) albumHeader else null
                 )
             }
@@ -272,7 +272,7 @@ fun ScopeScreen(
     if(busy) AlertDialog(onDismissRequest={},title={Text("Working locally")},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
     if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add items") }, text = {
         Box(Modifier.fillMaxSize().padding(2.dp)) {
-            MediaGrid(items, favs, "album_picker", vm, true, addIds, onClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, onLongClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, bottomPadding = 8.dp)
+            MediaGrid(items, favs, "album_picker", vm, true, addIds, onClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, onLongClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, bottomPadding = 8.dp, onDragSelect = { addIds = it })
         }
     }, confirmButton = { TextButton(enabled = addIds.isNotEmpty(), onClick = { vm.addToAlbum(scope, items.filter { it.id in addIds }.map { it.uri.toString() }.toSet()); adding = false }) { Text("Add ${addIds.size}") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
 }
