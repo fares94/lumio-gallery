@@ -63,6 +63,7 @@ import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.TabHeader
+import com.lumio.gallery.ui.AlphabeticalMenu
 import com.lumio.gallery.ui.pinchColumns
 import com.lumio.gallery.ui.scopeItems
 
@@ -167,11 +168,13 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
             })
         } else {
             TabHeader("Albums", albumCount, onSearch, onAdd = { create = true }, menu = { dismiss ->
-                DropdownMenuItem(text = { Text("Delete duplicates") }, onClick = { dismiss(); onOpen("duplicates") })
-                DropdownMenuItem(text = { Text("Hide albums") }, onClick = { dismiss(); selected = hidden; dialog = "hide" })
-                DropdownMenuItem(text = { Text("Pin albums") }, onClick = { dismiss(); selected = essentialIds; dialog = "essential" })
-                DropdownMenuItem(text = { Text("Select") }, onClick = { dismiss(); selecting = true; selected = emptySet(); expanded = true })
-                DropdownMenuItem(text = { Text("Sort") }, onClick = { dismiss(); dialog = "sort" })
+                AlphabeticalMenu(listOf(
+                    "Delete duplicates" to { onOpen("duplicates") },
+                    "Hide albums" to { selected = hidden; dialog = "hide" },
+                    "Pin albums" to { selected = essentialIds; dialog = "essential" },
+                    "Select" to { selecting = true; selected = emptySet(); expanded = true },
+                    "Sort" to { dialog = "sort" }
+                ), dismiss)
             })
         }
         if (all.isEmpty()) {
@@ -254,12 +257,17 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val people by vm.people.collectAsState()
-    val entries = remember(items, favs, people) {
+    val records by vm.searchRecords.collectAsState()
+    val entries = remember(items, favs, people, records) {
+        val documents = vm.albumItems("documents", items, favs, records, emptyList())
         listOf("screenshots" to "Screenshots", "videos" to "Videos", "fav" to "Favourites", "gif" to "GIFs", "pano" to "Panoramas")
             .map { (s, n) ->
                 val l = scopeItems(s, items, favs)
                 AlbumEntry(s, n, l.size, l.firstOrNull())
-            }.filter { it.count > 0 } + AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
+            }.filter { it.count > 0 } + listOf(
+                AlbumEntry("documents", "Documents", documents.size, documents.firstOrNull()),
+                AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
+            )
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TabHeader("Collections", "${entries.size} collections", onSearch)
@@ -288,12 +296,15 @@ fun GroupScreen(vm: GalleryViewModel, id: String, onBack: () -> Unit, onOpen: (S
     val records by vm.searchRecords.collectAsState()
     val albums by vm.localAlbums.collectAsState()
     val group = albums.firstOrNull { it.id == id }
+    val collator = java.text.Collator.getInstance(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
+    fun memberName(member: String) = albums.firstOrNull { it.id == member }?.name ?: com.lumio.gallery.ui.scopeTitle(member, items)
+    val members = group?.members?.sortedWith(compareBy(collator) { memberName(it) }).orEmpty()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TabHeader(group?.name ?: "Group", "", onBack = onBack)
         LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(group?.members?.toList().orEmpty()) { member ->
+            items(members) { member ->
                 val list = vm.albumItems(member, items, favs, records, albums)
-                AlbumCard(albums.firstOrNull { it.id == member }?.name ?: com.lumio.gallery.ui.scopeTitle(member, items), list.size, list.firstOrNull(), .8f) { onOpen(member) }
+                AlbumCard(memberName(member), list.size, list.firstOrNull(), .8f) { onOpen(member) }
             }
         }
     }

@@ -50,6 +50,8 @@ import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.MediaGrid
 import com.lumio.gallery.ui.TabHeader
+import com.lumio.gallery.ui.AlphabeticalMenu
+import com.lumio.gallery.data.INDEX_SCOPE_NOTICE
 import com.lumio.gallery.ui.SelectionBar
 import com.lumio.gallery.ui.SelectionTopBar
 import com.lumio.gallery.ui.scopeItems
@@ -125,19 +127,26 @@ fun ScopeScreen(
     val albumHeader: @Composable () -> Unit = {
         TabHeader(
             title = album?.name ?: scopeTitle(scope, items),
-            subtitle = "${list.size} items",
+            subtitle = when (scope) {
+                "documents" -> INDEX_SCOPE_NOTICE
+                "duplicates" -> "Camera and Screenshots only"
+                else -> "${list.size} items"
+            },
             onBack = if (isTab) null else onBack,
             onSearch = { if (isTab) onSearch() else { searching = !searching; if (!searching) localQuery = "" } },
             onAdd = if (album?.kind == "album") {{ adding = true; addIds = emptySet() }} else null,
             menu = { dismiss ->
-                if (!isTab) {
-                    if (album?.kind == "album") DropdownMenuItem(text = { Text("Add items") }, onClick = { dismiss(); adding = true; addIds = emptySet() })
-                    DropdownMenuItem(text = { Text("Album settings") }, onClick = { dismiss(); sortDialog = true })
-                    DropdownMenuItem(text = { Text("Create") }, onClick = { dismiss(); selecting = true; selected = list.map { it.id }.toSet(); creating = true })
+                val options = buildList<Pair<String, () -> Unit>> {
+                    if (!isTab) {
+                        if (album?.kind == "album") add("Add items" to { adding = true; addIds = emptySet() })
+                        add("Album settings" to { sortDialog = true })
+                        add("Create" to { selecting = true; selected = list.map { it.id }.toSet(); creating = true })
+                        add("Start slideshow" to { slideshow = true })
+                    }
+                    add("Select" to { selecting = true })
+                    add("Sort" to { sortDialog = true })
                 }
-                DropdownMenuItem(text = { Text("Select") }, onClick = { dismiss(); selecting = true })
-                DropdownMenuItem(text = { Text("Sort") }, onClick = { dismiss(); sortDialog = true })
-                if (!isTab) DropdownMenuItem(text = { Text("Start slideshow") }, onClick = { dismiss(); slideshow = true })
+                AlphabeticalMenu(options, dismiss)
             }
         )
     }
@@ -159,7 +168,7 @@ fun ScopeScreen(
                 if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
             }
             if (list.isEmpty()) {
-                EmptyState(if (scope == "duplicates") "No indexed exact duplicates. Indexing runs while charging." else "Nothing here yet")
+                EmptyState(if (scope == "duplicates") "No indexed exact duplicates in Camera or Screenshots." else "Nothing here yet")
             } else {
                 MediaGrid(
                     items = list,

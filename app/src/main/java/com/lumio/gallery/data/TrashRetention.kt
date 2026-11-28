@@ -23,6 +23,12 @@ internal fun daysRemaining(since: Long, now: Long): Int {
     return ((left + TRASH_DAY_MS - 1) / TRASH_DAY_MS).toInt()
 }
 
+internal fun deletionDate(expiresSeconds: Long, now: Long): Long? {
+    val latest = now / 1000 + 30 * TRASH_DAY_MS / 1000
+    if (expiresSeconds <= 30 * TRASH_DAY_MS / 1000 || expiresSeconds > latest) return null
+    return expiresSeconds * 1000 - 30 * TRASH_DAY_MS
+}
+
 object TrashRetention {
     private fun key(item: MediaItem) = "${item.uri}:${item.expiresSeconds}"
 
@@ -31,7 +37,7 @@ object TrashRetention {
         val prefs = context.getSharedPreferences("lumio_trash_seen", Context.MODE_PRIVATE)
         val editor = prefs.edit()
         items.forEach { item ->
-            if (item.expiresSeconds > 0) editor.putLong(key(item), deletedAt)
+            if (item.expiresSeconds > 0) editor.putLong("recorded:${key(item)}", deletedAt)
         }
         editor.apply()
     }
@@ -44,14 +50,17 @@ object TrashRetention {
         val expired = mutableListOf<MediaItem>()
         val remaining = mutableMapOf<Long, Int>()
         val deleted = mutableSetOf<Long>()
-        val live = trash.map(::key).toHashSet()
+        val live = trash.flatMap { listOf(key(it), "recorded:${key(it)}") }.toHashSet()
         prefs.all.forEach { (entry, seen) ->
             if (seen is Long && now - seen > 60 * TRASH_DAY_MS && entry !in live) editor.remove(entry)
         }
 
         for (item in trash) {
             val entry = key(item)
-            val since = prefs.getLong(entry, 0).takeIf { it > 0 } ?: now.also { editor.putLong(entry, it) }
+            val since = prefs.getLong("recorded:$entry", 0).takeIf { it > 0 }
+                ?: deletionDate(item.expiresSeconds, now)
+                ?: prefs.getLong(entry, 0).takeIf { it > 0 }
+                ?: now.also { editor.putLong(entry, it) }
             val days = daysRemaining(since, now)
             remaining[item.id] = days
             if (days > 0) continue
@@ -64,7 +73,7 @@ object TrashRetention {
                     item.uri, "is_trashed=? AND date_expires=?", arrayOf("1", item.expiresSeconds.toString())
                 ) > 0
             }.getOrDefault(false)
-            if (removed) { editor.remove(entry); deleted.add(item.id) } else expired.add(item)
+            if (removed) { editor.remove(entry); editor.remove("recorded:$entry"); deleted.add(item.id) } else expired.add(item)
         }
         editor.apply()
         return TrashReview(expired, remaining, deleted)

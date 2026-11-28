@@ -108,3 +108,13 @@ private fun HeaderAction(icon: ImageVector, label: String, onClick: () -> Unit) 
         Icon(icon, contentDescription = label, modifier = Modifier.size(HeaderSpec.IconSize))
     }
 }
+
+
+@Composable
+internal fun AlphabeticalMenu(options: List<Pair<String, () -> Unit>>, dismiss: () -> Unit) {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val collator = remember(locale) { java.text.Collator.getInstance(locale) }
+    for ((label, action) in options.sortedWith(compareBy(collator) { it.first })) {
+        androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { dismiss(); action() })
+    }
+}

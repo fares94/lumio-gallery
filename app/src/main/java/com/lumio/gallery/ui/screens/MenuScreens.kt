@@ -168,7 +168,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                     items = trash, favs = emptySet(), prefsKey = "trash", vm = vm,
                     selecting = true, selected = selected,
                     onClick = { toggle(it) }, onLongClick = { toggle(it) },
-                    badge = { item -> days[item.id]?.let { if (it == 0) "Expired" else "${it}d left" } }
+                    badge = { item -> days[item.id]?.let { if (it == 1) "1 day left" else "$it days left" } }
                 )
             }
         }

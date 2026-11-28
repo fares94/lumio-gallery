@@ -3,13 +3,13 @@ set -euo pipefail
 
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
-adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.1'
+adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.2'
 
 if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb logcat -c
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
-  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.2'
+  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.3'
   sleep 5
   adb shell pidof com.lumio.gallery
   adb logcat -d -s AndroidRuntime > "$RUNNER_TEMP/lumio-android-runtime.log"
@@ -37,6 +37,7 @@ run_tests() {
 run_tests
 adb shell locksettings clear --old "$device_pin" >/dev/null
 unset device_pin
+run_tests -e screenOffIndex yes -e class com.lumio.gallery.ChargingIndexTest
 
 adb reboot
 timeout 150 adb wait-for-device
