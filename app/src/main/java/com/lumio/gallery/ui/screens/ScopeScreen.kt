@@ -66,7 +66,8 @@ fun ScopeScreen(
     setNavHidden: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
-    onSearch: () -> Unit = {}
+    onSearch: () -> Unit = {},
+    onSelectionChange: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
@@ -80,14 +81,13 @@ fun ScopeScreen(
     var options by remember { mutableStateOf(false) }
     var sortDialog by remember { mutableStateOf(false) }
     var slideshow by remember { mutableStateOf(false) }
-    val list = remember(items, favs, scope, albums, records,localQuery,order) { val l=vm.albumItems(scope, items, favs, records, albums).filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name A–Z"->l.sortedBy{it.name.lowercase()};"Name Z–A"->l.sortedByDescending{it.name.lowercase()};"Smallest"->l.sortedBy{it.size};"Largest"->l.sortedByDescending{it.size};else->l.sortedByDescending{it.dateMs}} }
+    val list = remember(items, favs, scope, albums, records,localQuery,order) { val l=vm.albumItems(scope, items, favs, records, albums).filter { localQuery.isBlank() || com.lumio.gallery.data.matchesSearch(it,records[it.id],localQuery,it.id in favs) }; when(order){"Oldest"->l.sortedBy{it.dateMs};"Name A–Z"->l.sortedBy{it.name.lowercase()};"Name Z–A"->l.sortedByDescending{it.name.lowercase()};"Smallest"->l.sortedBy{it.size};"Largest"->l.sortedByDescending{it.size};else->if(scope=="recent")l else l.sortedByDescending{it.dateMs}} }
     var adding by remember { mutableStateOf(false) }
     var addIds by remember { mutableStateOf(setOf<Long>()) }
     var creating by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var exportKind by remember { mutableStateOf("") }
     var columns by remember { mutableStateOf(2) }
-    var frameDelay by remember { mutableStateOf(500) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var confirmPrivate by remember { mutableStateOf(false) }
@@ -108,8 +108,8 @@ fun ScopeScreen(
     fun exitSelection() { selecting = false; selected = emptySet() }
     fun toggle(m: MediaItem) { selected = if (m.id in selected) selected - m.id else selected + m.id }
 
-    LaunchedEffect(selecting) { setNavHidden(selecting) }
-    DisposableEffect(Unit) { onDispose { setNavHidden(false) } }
+    LaunchedEffect(selecting) { setNavHidden(selecting); onSelectionChange(selecting) }
+    DisposableEffect(Unit) { onDispose { setNavHidden(false); onSelectionChange(false) } }
     BackHandler(selecting) { exitSelection() }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
@@ -138,12 +138,12 @@ fun ScopeScreen(
                     if (album?.kind == "album") IconButton(onClick = { adding = true; addIds = emptySet() }) { Icon(Icons.Outlined.Add, "Add items") }
                     IconButton(onClick = { if(isTab)onSearch() else {searching=!searching;if(!searching)localQuery=""} }) { Icon(Icons.Outlined.Search, "Search") }
                     if(!isTab) Box { IconButton(onClick={options=true}){Icon(Icons.Outlined.MoreVert,"Album options")};DropdownMenu(options,{options=false}) {
-                        DropdownMenuItem(text={Text("Select")},onClick={options=false;selecting=true})
                         if(album?.kind=="album")DropdownMenuItem(text={Text("Add items")},onClick={options=false;adding=true;addIds=emptySet()})
+                        DropdownMenuItem(text={Text("Album settings")},onClick={options=false;sortDialog=true})
                         DropdownMenuItem(text={Text("Create")},onClick={options=false;selecting=true;selected=list.map{it.id}.toSet();creating=true})
+                        DropdownMenuItem(text={Text("Select")},onClick={options=false;selecting=true})
                         DropdownMenuItem(text={Text("Sort")},onClick={options=false;sortDialog=true})
                         DropdownMenuItem(text={Text("Start slideshow")},onClick={options=false;slideshow=true})
-                        DropdownMenuItem(text={Text("Album settings")},onClick={options=false;sortDialog=true})
                     } }
                 }
                 if(searching) OutlinedTextField(localQuery,{localQuery=it},modifier=Modifier.fillMaxWidth().padding(12.dp),placeholder={Text("Search this album")},singleLine=true)
@@ -159,11 +159,11 @@ fun ScopeScreen(
                     vm = vm,
                     selecting = selecting,
                     selected = selected,
-                    onClick = { if (selecting) toggle(it) else {vm.setSearchResults(list);onOpen(it)} },
+                    onClick = { if (selecting) toggle(it) else {vm.setDisplayedItems(scope, list);onOpen(it)} },
                     onLongClick = { selecting = true; toggle(it) },
                     onScrollDirection = { if(isTab && !selecting) setNavHidden(it) },
                     cover=if(!isTab&&!searching&&!selecting)list.firstOrNull()else null,
-                    groupByDate=order=="Newest"||order=="Oldest",
+                    groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
                     onDragSelect={selecting=true;selected=selected+it.id}
                 )
             }
@@ -184,19 +184,27 @@ fun ScopeScreen(
     if(slideshow) AlbumSlideshow(list.filterNot{it.isVideo}) { slideshow=false }
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
         Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
-        listOf("GIF", "Collage", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable { creating = false; exportKind = kind }) }
+        listOf("Collage", "GIF", "Movie", "PDF").forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable { creating = false; exportKind = kind }) }
     }
-    if (exportKind.isNotEmpty()) AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
-        Column { Text("${chosen.count { !it.isVideo }} selected photos. Videos are not included."); if(exportKind=="Collage") { Text("Columns: $columns"); Slider(columns.toFloat(),{columns=it.toInt()},valueRange=1f..4f,steps=2) }; if(exportKind=="GIF") { Text("Frame delay: $frameDelay ms"); Slider(frameDelay.toFloat(),{frameDelay=it.toInt()},valueRange=100f..2000f) } }
+    if (exportKind == "GIF") GifDialog(
+        chosen.filterNot { it.isVideo }, { exportKind = "" }, {
+            exportKind = ""
+            message = "GIF saved to Lumio folder"
+            vm.refresh()
+            exitSelection()
+        }
+    )
+    if (exportKind.isNotEmpty() && exportKind != "GIF") AlertDialog(onDismissRequest = { if(!busy)exportKind="" }, title = { Text(exportKind) }, text = {
+        Column { Text("${chosen.count { !it.isVideo }} selected photos. Videos are not included."); if(exportKind=="Collage") { Text("Columns: $columns"); Slider(columns.toFloat(),{columns=it.toInt()},valueRange=1f..4f,steps=2) } }
     }, confirmButton = { TextButton(enabled = !busy && chosen.any { !it.isVideo }, onClick = {
         val selection=chosen;val kind=exportKind;busy=true;exportKind="";message="Creating $kind…"
-        coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind,columns,frameDelay) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
+        coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind,columns) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
     }) { Text("Create") } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text("Cancel") } })
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
         ListItem(headlineContent={Text("Add to album")},modifier=Modifier.clickable{more=false;targetAlbum=true})
+        ListItem(headlineContent={Text("Add to favourites")},modifier=Modifier.clickable{more=false;vm.toggleFav(selected);exitSelection()})
         ListItem(headlineContent={Text("Copy to folder")},modifier=Modifier.clickable{more=false;transferMode="Copy"})
         ListItem(headlineContent={Text("Move to folder")},modifier=Modifier.clickable{more=false;transferMode="Move"})
-        ListItem(headlineContent={Text("Add to favourites")},modifier=Modifier.clickable{more=false;vm.toggleFav(selected);exitSelection()})
         ListItem(headlineContent={Text("Move to private album")},modifier=Modifier.clickable{more=false;confirmPrivate=true})
     }
     if(transferMode.isNotEmpty())AlertDialog(onDismissRequest={transferMode=""},title={Text(transferMode+" to folder")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){items.filter{it.relativePath.isNotBlank()}.distinctBy{it.relativePath}.forEach{a->ListItem(headlineContent={Text(a.bucketName)},supportingContent={Text(a.relativePath)},modifier=Modifier.clickable{val mode=transferMode;val selection=chosen;transferMode="";if(mode=="Move"){transferItems=selection;transferPath=a.relativePath;runCatching{movePermission.launch(IntentSenderRequest.Builder(android.provider.MediaStore.createWriteRequest(ctx.contentResolver,selection.map{it.uri}).intentSender).build())}.onFailure{message="Move permission unavailable"}}else coroutine.launch{busy=true;try{val count=withContext(Dispatchers.IO){selection.count{m->runCatching{com.lumio.gallery.data.writeMedia(ctx,m.name,m.mime,a.relativePath){out->ctx.contentResolver.openInputStream(m.uri)?.use{it.copyTo(out)}?:error("Cannot read file")}}.isSuccess}};message="Copied "+count+" of "+selection.size+" files";vm.refresh()}finally{busy=false}};exitSelection()})}}},confirmButton={TextButton(onClick={transferMode=""}){Text("Cancel")}})

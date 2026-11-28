@@ -1,0 +1,9 @@
+MobileNetV2 int8 and ImageNet labels (Apache-2.0)
+https://github.com/onnx/models/tree/c5cae0f1942c8d7727372c7b1f6b485aa39e4421/validated/vision/classification/mobilenet
+
+YuNet 2023mar and SFace 2021dec int8 (see LICENSE files)
+https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet
+https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface
+
+Tesseract fast English and Arabic (Apache-2.0)
+https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd

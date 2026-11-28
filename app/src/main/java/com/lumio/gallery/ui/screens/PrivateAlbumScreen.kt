@@ -47,7 +47,7 @@ fun PrivateAlbumScreen(onBack:()->Unit,onChanged:()->Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()){
         ScreenHeader("Private album",if(unlocked)"${entries.size} encrypted items" else "Locked",onBack)
         if(message.isNotEmpty())Text(message,modifier=Modifier.padding(16.dp))
-        if(!unlocked)Button(onClick={unlock()},modifier=Modifier.padding(16.dp)){Text("Unlock with fingerprint")}
+        if(!unlocked)Button(onClick={unlock()},modifier=Modifier.padding(16.dp)){Text("Unlock with fingerprint or device PIN")}
         else LazyColumn(contentPadding=PaddingValues(16.dp)){items(entries,key={it.id}){e->ListItem(headlineContent={Text(e.name)},supportingContent={Text(e.mime)},modifier=Modifier.clickable{selected=e})}}
     }
     val e=selected

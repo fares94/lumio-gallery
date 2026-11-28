@@ -1,5 +1,10 @@
 package com.lumio.gallery.ui.screens
 
+import android.app.Activity
+import android.provider.MediaStore
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +57,8 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.media3.common.Player
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.widget.Toast
@@ -71,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,7 +98,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.ui.GalleryViewModel
-import com.lumio.gallery.ui.scopeItems
+import com.lumio.gallery.data.renameMedia
 import com.lumio.gallery.ui.shareItems
 import java.time.Instant
 import java.time.ZoneId
@@ -106,9 +114,14 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     val searchResults by vm.searchResults.collectAsState()
     val albums by vm.localAlbums.collectAsState()
     val records by vm.searchRecords.collectAsState()
-    val list = remember(items, scope, favs, searchResults, albums, records) {
-        if (scope == "search" || scope == "displayed") { val byId = items.associateBy { it.id }; searchResults.mapNotNull { byId[it] } }
-        else vm.albumItems(scope, items, favs, records, albums)
+    val source = scope.removePrefix("displayed:")
+    val displayed = remember(scope) { vm.displayedItems(source) }
+    val sourceIds = if (scope == "search") searchResults.takeIf { it.isNotEmpty() } else displayed
+    val list = remember(items, scope, sourceIds, favs, albums, records) {
+        val byId = items.associateBy { it.id }
+        val candidates = sourceIds?.mapNotNull(byId::get)
+            ?: vm.albumItems(if (source == "search") "all" else source, items, favs, records, albums)
+        if (source == "videos") candidates.filter { it.isVideo } else candidates
     }
 
     LaunchedEffect(list.isEmpty(), items.isEmpty()) {
@@ -123,12 +136,57 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     val pagerState = rememberPagerState(initialPage = start, pageCount = { list.size })
     var zoomed by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
     LaunchedEffect(pagerState.currentPage) { zoomed = false }
+    val window = (ctx as? Activity)?.window
+    val bars = remember(window) { window?.let { WindowCompat.getInsetsController(it, it.decorView) } }
+    val immersive = !chromeVisible && !showInfo && list.getOrNull(pagerState.currentPage)?.isVideo == false
+    DisposableEffect(bars, immersive) {
+        val originalBehavior = bars?.systemBarsBehavior
+        val types = WindowInsetsCompat.Type.systemBars()
+        if (immersive) {
+            bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(types)
+        }
+        onDispose {
+            if (immersive) {
+                bars?.show(types)
+                if (originalBehavior != null) bars?.systemBarsBehavior = originalBehavior
+            }
+        }
+    }
 
     val current = list.getOrNull(pagerState.currentPage)
     val coroutine = rememberCoroutineScope()
     var videoMenu by remember { mutableStateOf(false) }
     var gifDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<MediaItem?>(null) }
+    var newName by remember { mutableStateOf("") }
+    var pendingRename by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf(false) }
+    fun finishRename(item: MediaItem, name: String) {
+        coroutine.launch {
+            try {
+                withContext(Dispatchers.IO) { renameMedia(ctx.contentResolver, item, name) }
+                renameTarget = null
+                vm.refresh()
+            } catch (e: Exception) {
+                renameError = e.message ?: "Could not rename the file"
+            } finally {
+                renaming = false
+            }
+        }
+    }
+    val renameWrite = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val request = pendingRename
+        pendingRename = null
+        if (it.resultCode == Activity.RESULT_OK && request != null) {
+            finishRename(request.first, request.second)
+        } else {
+            renaming = false
+        }
+    }
     var editingTags by remember { mutableStateOf(false) };var tagText by remember { mutableStateOf("") };var editDate by remember { mutableStateOf(false) };var dateText by remember { mutableStateOf("") };var pendingDate by remember { mutableStateOf<Long?>(null) }
     val dateWrite=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){r->if(r.resultCode==android.app.Activity.RESULT_OK){val m=current;val date=pendingDate;if(m!=null&&date!=null)runCatching{ctx.contentResolver.update(m.uri,android.content.ContentValues().apply{put(android.provider.MediaStore.MediaColumns.DATE_TAKEN,date)},null,null)}.onSuccess{vm.refresh()}.onFailure{Toast.makeText(ctx,"Android did not permit the date edit",Toast.LENGTH_SHORT).show()}};pendingDate=null}
     BackHandler(showInfo) { showInfo=false }
@@ -136,41 +194,36 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         vm.refresh()
     }
 
-    if (showInfo && current != null) {
-        val m=current
-        val details by androidx.compose.runtime.produceState(emptyList<String>(),m.uri) { value=withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(android.provider.MediaStore.setRequireOriginal(m.uri))?.use { stream -> val ex=androidx.exifinterface.media.ExifInterface(stream); listOfNotNull(ex.getAttribute("Model"),ex.getAttribute("LensModel"),ex.getAttribute("FocalLength")?.let{"Focal length: $it"},ex.getAttribute("PhotographicSensitivity")?.let{"ISO $it"},ex.getAttribute("FNumber")?.let{"F/$it"},ex.getAttribute("ExposureTime")?.let{"Exposure: $it s"},ex.latLong?.let{"GPS: ${it[0]}, ${it[1]}"}) }.orEmpty() }.getOrDefault(emptyList()) } }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()) {
-            IconButton(onClick={showInfo=false}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
-            AsyncImage(m.uri,null,Modifier.fillMaxWidth().height(320.dp),contentScale=ContentScale.Fit)
-            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text(Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG)))
-                Text(m.name);Text(m.bucketName);Text("${m.width} × ${m.height} · ${"%.2f".format(m.size/1024f/1024f)} MB · ${m.mime}")
-                Text(m.relativePath.ifBlank{m.bucketName})
-                if(m.isVideo){Text("Duration: "+com.lumio.gallery.ui.formatDuration(m.durationMs));val codecs by androidx.compose.runtime.produceState(emptyList<String>(),m.uri){value=withContext(Dispatchers.IO){val x=android.media.MediaExtractor();try{x.setDataSource(ctx,m.uri,null);(0 until x.trackCount).mapNotNull{i->val f=x.getTrackFormat(i);val mime=f.getString("mime").orEmpty();if(mime.startsWith("video/")||mime.startsWith("audio/"))mime+(if(f.containsKey("frame-rate"))" · "+f.getInteger("frame-rate")+" fps" else "")else null}}catch(_:Exception){emptyList()}finally{x.release()}}};codecs.forEach{Text(it)}}
-                TextButton(onClick={dateText=Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).toLocalDateTime().toString().take(16);editDate=true}){Text("Edit date and time")}
-                TextButton(onClick={tagText=vm.tags(m);editingTags=true}){Text(if(vm.tags(m).isBlank())"Add tags" else "Tags: "+vm.tags(m))}
-                details.forEach{Text(it)}
-            }
+    Column(Modifier.fillMaxSize().background(if (showInfo) MaterialTheme.colorScheme.background else Color.Black)) {
+    Box(Modifier.weight(1f).background(Color.Black).pointerInput(zoomed, showInfo) {
+        if (!zoomed && !showInfo) {
+            var dragY = 0f
+            detectVerticalDragGestures(
+                onDragStart = { dragY = 0f },
+                onVerticalDrag = { _, delta -> dragY += delta },
+                onDragEnd = { if (dragY < -64.dp.toPx()) showInfo = true }
+            )
         }
-        if(editingTags)AlertDialog(onDismissRequest={editingTags=false},title={Text("Tags")},text={OutlinedTextField(tagText,{tagText=it},label={Text("Tags")})},confirmButton={TextButton(onClick={vm.setTags(m,tagText);editingTags=false}){Text("Done")}},dismissButton={TextButton(onClick={editingTags=false}){Text("Cancel")}})
-        if(editDate)AlertDialog(onDismissRequest={editDate=false},title={Text("Date and time")},text={OutlinedTextField(dateText,{dateText=it},label={Text("YYYY-MM-DDTHH:mm")})},confirmButton={TextButton(onClick={runCatching{java.time.LocalDateTime.parse(dateText).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()}.onSuccess{pendingDate=it;editDate=false;dateWrite.launch(IntentSenderRequest.Builder(android.provider.MediaStore.createWriteRequest(ctx.contentResolver,listOf(m.uri)).intentSender).build())}.onFailure{Toast.makeText(ctx,"Invalid date",Toast.LENGTH_SHORT).show()}}){Text("Save")}},dismissButton={TextButton(onClick={editDate=false}){Text("Cancel")}})
-        return
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(zoomed){if(!zoomed){var dy=0f;detectVerticalDragGestures(onDragStart={dy=0f},onVerticalDrag={_,delta->dy+=delta},onDragEnd={if(dy < -80f)showInfo=true})}}) {
+    }) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !zoomed,
+            userScrollEnabled = !zoomed && !showInfo,
             key = { list[it].id },
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = list[page]
             if (item.isVideo) {
-                VideoPage(item, active = pagerState.currentPage == page)
+                VideoPage(item, active = pagerState.settledPage == page, controlsVisible = !showInfo)
             } else {
-                ZoomImage(item) { z -> if (pagerState.currentPage == page) zoomed = z }
+                ZoomImage(
+                    item,
+                    onTap = { if (showInfo) showInfo = false else chromeVisible = !chromeVisible },
+                    onZoomed = { z -> if (pagerState.currentPage == page) zoomed = z }
+                )
             }
         }
 
+        if (!showInfo && (chromeVisible || current?.isVideo == true)) {
         IconButton(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp)
@@ -183,11 +236,40 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) {
                 IconButton(onClick={videoMenu=true}){Icon(Icons.Outlined.MoreVert,"Media options",tint=Color.White)}
                 DropdownMenu(videoMenu,{videoMenu=false}) {
-                    DropdownMenuItem(text={Text("Details")},onClick={videoMenu=false;showInfo=true})
-                    if(current.isVideo){
-                        DropdownMenuItem(text={Text("Open in Video player")},onClick={videoMenu=false;runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(current.uri,current.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}.onFailure{Toast.makeText(ctx,"No video player available",Toast.LENGTH_SHORT).show()}})
-                        DropdownMenuItem(text={Text("Create GIF")},onClick={videoMenu=false;gifDialog=true})
-                    }else DropdownMenuItem(text={Text("Set as wallpaper")},onClick={videoMenu=false;coroutine.launch{try{withContext(Dispatchers.IO){val b=com.lumio.gallery.data.readBitmap(ctx,current.uri);try{android.app.WallpaperManager.getInstance(ctx).setBitmap(b)}finally{b.recycle()}};Toast.makeText(ctx,"Wallpaper set",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(ctx,"Could not set wallpaper",Toast.LENGTH_SHORT).show()}}})
+                    if (current.isVideo) DropdownMenuItem(text = { Text("Create GIF") }, onClick = {
+                        videoMenu = false
+                        gifDialog = true
+                    })
+                    DropdownMenuItem(text = { Text("Details") }, onClick = { videoMenu = false; showInfo = true })
+                    if (current.isVideo) DropdownMenuItem(text = { Text("Open in Video player") }, onClick = {
+                        videoMenu = false
+                        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(current.uri, current.mime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        runCatching { ctx.startActivity(intent) }.onFailure {
+                            Toast.makeText(ctx, "No video player available", Toast.LENGTH_SHORT).show()
+                        }
+                    })
+                    DropdownMenuItem(text = { Text("Rename") }, onClick = {
+                        videoMenu = false
+                        renameTarget = current
+                        newName = current.name.substringBeforeLast('.')
+                        renameError = null
+                    })
+                    if (!current.isVideo) DropdownMenuItem(text = { Text("Set as wallpaper") }, onClick = {
+                        videoMenu = false
+                        coroutine.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val bitmap = com.lumio.gallery.data.readBitmap(ctx, current.uri)
+                                    try { android.app.WallpaperManager.getInstance(ctx).setBitmap(bitmap) }
+                                    finally { bitmap.recycle() }
+                                }
+                                Toast.makeText(ctx, "Wallpaper set", Toast.LENGTH_SHORT).show()
+                            } catch (_: Exception) {
+                                Toast.makeText(ctx, "Could not set wallpaper", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    })
                 }
             }
             Surface(
@@ -221,30 +303,65 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
         }
     }
 
-    if(gifDialog && current?.isVideo==true) VideoGifDialog(current,{gifDialog=false},{vm.refresh();gifDialog=false})
-    if (false && showInfo && current != null) {
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } },
-            title = { Text("Details") },
-            text = {
-                val date = Instant.ofEpochMilli(current.dateMs).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Name: ${current.name}")
-                    Text("Date: $date")
-                    Text("Album: ${current.bucketName}")
-                    if (current.width > 0) Text("Resolution: ${current.width} x ${current.height}")
-                    Text("Size: ${"%.2f".format(current.size / 1024f / 1024f)} MB")
-                    Text("Type: ${current.mime}")
-                }
+    }
+    if (showInfo && current != null) {
+        val m=current
+        val details by androidx.compose.runtime.produceState(emptyList<String>(),m.uri) { value=withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(android.provider.MediaStore.setRequireOriginal(m.uri))?.use { stream -> val ex=androidx.exifinterface.media.ExifInterface(stream); listOfNotNull(ex.getAttribute("Model"),ex.getAttribute("LensModel"),ex.getAttribute("FocalLength")?.let{"Focal length: $it"},ex.getAttribute("PhotographicSensitivity")?.let{"ISO $it"},ex.getAttribute("FNumber")?.let{"F/$it"},ex.getAttribute("ExposureTime")?.let{"Exposure: $it s"},ex.latLong?.let{"GPS: ${it[0]}, ${it[1]}"}) }.orEmpty() }.getOrDefault(emptyList()) } }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            IconButton(onClick={showInfo=false}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text(Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG)))
+                Text(m.name);Text(m.bucketName);Text("${m.width} × ${m.height} · ${"%.2f".format(m.size/1024f/1024f)} MB · ${m.mime}")
+                Text(m.relativePath.ifBlank{m.bucketName})
+                if(m.isVideo){Text("Duration: "+com.lumio.gallery.ui.formatDuration(m.durationMs));val codecs by androidx.compose.runtime.produceState(emptyList<String>(),m.uri){value=withContext(Dispatchers.IO){val x=android.media.MediaExtractor();try{x.setDataSource(ctx,m.uri,null);(0 until x.trackCount).mapNotNull{i->val f=x.getTrackFormat(i);val mime=f.getString("mime").orEmpty();if(mime.startsWith("video/")||mime.startsWith("audio/"))mime+(if(f.containsKey("frame-rate"))" · "+f.getInteger("frame-rate")+" fps" else "")else null}}catch(_:Exception){emptyList()}finally{x.release()}}};codecs.forEach{Text(it)}}
+                TextButton(onClick={dateText=Instant.ofEpochMilli(m.dateMs).atZone(ZoneId.systemDefault()).toLocalDateTime().toString().take(16);editDate=true}){Text("Edit date and time")}
+                TextButton(onClick={tagText=vm.tags(m);editingTags=true}){Text(if(vm.tags(m).isBlank())"Add tags" else "Tags: "+vm.tags(m))}
+                details.forEach{Text(it)}
             }
+        }
+        if(editingTags)AlertDialog(onDismissRequest={editingTags=false},title={Text("Tags")},text={OutlinedTextField(tagText,{tagText=it},label={Text("Tags")})},confirmButton={TextButton(onClick={vm.setTags(m,tagText);editingTags=false}){Text("Done")}},dismissButton={TextButton(onClick={editingTags=false}){Text("Cancel")}})
+        if(editDate)AlertDialog(onDismissRequest={editDate=false},title={Text("Date and time")},text={OutlinedTextField(dateText,{dateText=it},label={Text("YYYY-MM-DDTHH:mm")})},confirmButton={TextButton(onClick={runCatching{java.time.LocalDateTime.parse(dateText).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()}.onSuccess{pendingDate=it;editDate=false;dateWrite.launch(IntentSenderRequest.Builder(android.provider.MediaStore.createWriteRequest(ctx.contentResolver,listOf(m.uri)).intentSender).build())}.onFailure{Toast.makeText(ctx,"Invalid date",Toast.LENGTH_SHORT).show()}}){Text("Save")}},dismissButton={TextButton(onClick={editDate=false}){Text("Cancel")}})
+    }
+    }
+
+    if (gifDialog && current?.isVideo == true) GifDialog(listOf(current), { gifDialog = false }, { vm.refresh(); gifDialog = false })
+    renameTarget?.let { item ->
+        AlertDialog(
+            onDismissRequest = { if (!renaming) renameTarget = null },
+            title = { Text("Rename") },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it; renameError = null },
+                    label = { Text("File name") },
+                    supportingText = { renameError?.let { Text(it) } },
+                    isError = renameError != null,
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !renaming && newName.isNotBlank(), onClick = {
+                    renaming = true
+                    val name = newName
+                    try {
+                        val request = MediaStore.createWriteRequest(ctx.contentResolver, listOf(item.uri))
+                        pendingRename = item to name
+                        renameWrite.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                    } catch (e: Exception) {
+                        pendingRename = null
+                        renaming = false
+                        renameError = e.message ?: "Android could not grant write access"
+                    }
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(enabled = !renaming, onClick = { renameTarget = null }) { Text("Cancel") } }
         )
     }
 }
 
 @Composable
-private fun ZoomImage(item: MediaItem, onZoomed: (Boolean) -> Unit) {
+private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) -> Unit) {
+    val tap by rememberUpdatedState(onTap)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -254,7 +371,7 @@ private fun ZoomImage(item: MediaItem, onZoomed: (Boolean) -> Unit) {
         Modifier.fillMaxSize()
             .onSizeChanged { size = it }
             .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { point ->
+                detectTapGestures(onTap = { tap() }, onDoubleTap = { point ->
                     val from=scale;val target=if(from>1f)1f else 2.5f;val old=offset;val goal=if(target==1f)Offset.Zero else Offset((size.width/2f-point.x)*(target-1),(size.height/2f-point.y)*(target-1))
                     coroutine.launch { onZoomed(true);animate(0f,1f,animationSpec=androidx.compose.animation.core.tween(260)){v,_->scale=from+(target-from)*v;offset=old+(goal-old)*v};onZoomed(target>1f) }
                 })
@@ -298,7 +415,7 @@ private fun ZoomImage(item: MediaItem, onZoomed: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun VideoPage(item: MediaItem, active: Boolean) {
+private fun VideoPage(item: MediaItem, active: Boolean, controlsVisible: Boolean) {
     val ctx = LocalContext.current
     val scope=rememberCoroutineScope()
     val exo=remember(item.uri){ExoPlayer.Builder(ctx).build().apply{playWhenReady=false;volume=0f;repeatMode=Player.REPEAT_MODE_ONE}}
@@ -310,17 +427,24 @@ private fun VideoPage(item: MediaItem, active: Boolean) {
     DisposableEffect(exo){onDispose{exo.release()}}
     LaunchedEffect(item.uri){exo.setMediaItem(ExoMediaItem.fromUri(item.uri));exo.prepare()}
     LaunchedEffect(active){exo.pause();exo.volume=0f;muted=true;playing=false;exo.seekTo(0)}
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        exo.pause()
+        exo.volume = 0f
+        muted = true
+    }
     DisposableEffect(active,exo){val callback:()->Unit={exo.volume=1f;muted=false};if(active)VideoPlaybackKeys.unmute=callback;onDispose{if(VideoPlaybackKeys.unmute===callback)VideoPlaybackKeys.unmute=null}}
     LaunchedEffect(exo,active){while(active){playing=exo.isPlaying;position=exo.currentPosition;duration=exo.duration.takeIf{it>0}?:item.durationMs.coerceAtLeast(1);delay(200)}}
-    Column(Modifier.fillMaxSize().padding(bottom=96.dp)){
-        AndroidView(factory={c->PlayerView(c).apply{player=exo;useController=false}},update={it.keepScreenOn=active},modifier=Modifier.weight(1f).fillMaxWidth())
+    Column(Modifier.fillMaxSize().padding(bottom = if (controlsVisible) 96.dp else 0.dp)){
+        AndroidView(factory={c->PlayerView(c).apply{player=exo;useController=false;isClickable=false}},update={it.keepScreenOn=active},modifier=Modifier.weight(1f).fillMaxWidth())
+        if (controlsVisible) {
         Slider(value=position.toFloat().coerceIn(0f,duration.toFloat()),onValueChange={exo.seekTo(it.toLong());position=it.toLong()},valueRange=0f..duration.toFloat(),modifier=Modifier.padding(horizontal=16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
-            IconButton(onClick={if(exo.isPlaying)exo.pause()else exo.play()}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,"Play/Pause",tint=Color.White)}
+            IconButton(onClick={if(exo.playWhenReady && exo.playbackState != Player.STATE_ENDED) exo.pause() else { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,"Play/Pause",tint=Color.White)}
             Text(com.lumio.gallery.ui.formatDuration(position)+" / "+com.lumio.gallery.ui.formatDuration(duration),color=Color.White)
             IconButton(onClick={muted=!muted;exo.volume=if(muted)0f else 1f}){Icon(if(muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,"Mute",tint=Color.White)}
             IconButton(onClick={loop=!loop;exo.repeatMode=if(loop)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF}){Icon(Icons.Outlined.Repeat,"Loop",tint=if(loop)Color.White else Color.Gray)}
             IconButton(onClick={val at=exo.currentPosition;scope.launch{try{withContext(Dispatchers.IO){val r=MediaMetadataRetriever();try{r.setDataSource(ctx,item.uri);val b=r.getFrameAtTime(at*1000,MediaMetadataRetriever.OPTION_CLOSEST)?:error("No frame");try{com.lumio.gallery.data.savePhotoCopy(ctx,b,com.lumio.gallery.data.imageFormats.first(),95,"Video_"+System.currentTimeMillis())}finally{b.recycle()}}finally{r.release()}};Toast.makeText(ctx,"Screenshot saved",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(ctx,"Could not capture frame",Toast.LENGTH_SHORT).show()}}}){Icon(Icons.Outlined.CameraAlt,"Screenshot",tint=Color.White)}
+        }
         }
     }
 }

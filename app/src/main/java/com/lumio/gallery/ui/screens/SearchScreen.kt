@@ -52,7 +52,7 @@ fun SearchScreen(vm: GalleryViewModel, onBack: () -> Unit, onOpen: (MediaItem) -
         ScreenHeader("Search", "On-device only", onBack)
         OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("Search file names, dates, tags…") },
+            placeholder = { Text("Search photos, document text, people…") },
             shape = RoundedCornerShape(28.dp),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Clear") } }

@@ -28,7 +28,20 @@ jobs:
           trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
           gradle testDebugUnitTest assembleRelease --stacktrace
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$signer" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          apk=app/build/outputs/apk/release/app-release.apk
+          certs=$("$signer" verify --print-certs "$apk")
+          printf '%s\n' "$certs"
+          test "$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
+          aapt="$(dirname "$signer")/aapt"
+          identity=$("$aapt" dump badging "$apk" | grep '^package:')
+          printf '%s\n' "$identity"
+          [[ "$identity" == *"name='com.lumio.gallery'"* ]]
+          [[ "$identity" == *"versionCode='6'"* && "$identity" == *"versionName='0.6.0'"* ]]
+          permissions=$("$aapt" dump permissions "$apk")
+          if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then
+            echo "Release APK requests internet access"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: LumioGallery-release-apk

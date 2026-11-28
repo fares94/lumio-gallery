@@ -17,5 +17,6 @@ data class MediaItem(
     val height: Int,
     val modifiedSeconds: Long = 0,
     val relativePath: String = "",
-    val expiresSeconds: Long = 0
+    val expiresSeconds: Long = 0,
+    val addedSeconds: Long = 0
 )

@@ -3,6 +3,7 @@ package com.lumio.gallery.ui
 import android.app.Application
 import android.content.IntentSender
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -12,6 +13,8 @@ import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.data.MediaRepository
 import com.lumio.gallery.data.Prefs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,11 +23,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.lumio.gallery.data.IndexWorker
 import com.lumio.gallery.data.IndexUpdates
+import com.lumio.gallery.data.TrashWorker
 import kotlinx.coroutines.flow.sample
 import com.lumio.gallery.data.SearchRecord
 import com.lumio.gallery.data.AlbumStore
 import com.lumio.gallery.data.LocalAlbum
 import com.lumio.gallery.data.matchesSearch
+import com.lumio.gallery.data.Person
 
 @OptIn(kotlinx.coroutines.FlowPreview::class)
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
@@ -66,6 +71,16 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private val _searchResults = MutableStateFlow<List<Long>>(emptyList())
     val searchResults = _searchResults.asStateFlow()
     fun setSearchResults(items: List<MediaItem>) { _searchResults.value = items.map { it.id } }
+    private var displayedScope: String? = null
+    private var displayedIds = emptyList<Long>()
+
+    fun setDisplayedItems(scope: String, items: List<MediaItem>) {
+        displayedIds = items.map { it.id }
+        displayedScope = scope
+    }
+
+    fun displayedItems(scope: String): List<Long>? = displayedIds.takeIf { displayedScope == scope }
+
     private val _searchRecords = MutableStateFlow<Map<Long, SearchRecord>>(emptyMap())
     val searchRecords = _searchRecords.asStateFlow()
     private val _indexProgress = MutableStateFlow(0)
@@ -82,7 +97,35 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private val tagPrefs=app.getSharedPreferences("lumio_tags",0)
     fun tags(item:MediaItem):String=tagPrefs.getString(item.uri.toString(),"").orEmpty()
     fun setTags(item:MediaItem,tags:String){tagPrefs.edit().putString(item.uri.toString(),tags.trim()).apply();viewModelScope.launch(Dispatchers.IO){loadSearchCache(_items.value)}}
-    private fun loadSearchCache(items:List<MediaItem>){val records=searchIndex.snapshot(items);_indexProgress.value=records.size;_searchRecords.value=items.mapNotNull{item->val record=records[item.id];val tag=tags(item);if(record==null&&tag.isBlank())null else item.id to (record?:SearchRecord()).copy(text=(record?.text.orEmpty()+" "+tag).trim())}.toMap()}
+    private val _people = MutableStateFlow<List<Person>>(emptyList())
+    val people = _people.asStateFlow()
+
+    private fun loadSearchCache(items: List<MediaItem>) {
+        val records = searchIndex.snapshot(items)
+        val people = searchIndex.people(items)
+        val names = mutableMapOf<Long, MutableSet<String>>()
+        for (person in people) if (person.name.isNotBlank()) {
+            for (face in person.faces) names.getOrPut(face.item.id) { mutableSetOf() }.add(person.name)
+        }
+        _people.value = people
+        _indexProgress.value = items.size - searchIndex.pending(items).size
+        _searchRecords.value = items.mapNotNull { item ->
+            val record = records[item.id]
+            val extra = (listOf(tags(item)) + names[item.id].orEmpty()).filter { it.isNotBlank() }
+            if (record == null && extra.isEmpty()) null else item.id to (record ?: SearchRecord()).copy(
+                text = (listOf(record?.text.orEmpty()) + extra).joinToString(" ").trim()
+            )
+        }.toMap()
+    }
+
+    fun namePerson(id: Long, name: String) {
+        viewModelScope.launch(Dispatchers.IO) { searchIndex.namePerson(id, name) }
+    }
+
+    fun reassignPerson(from: Long, to: Long?, face: Long?) {
+        viewModelScope.launch(Dispatchers.IO) { searchIndex.reassignPerson(from, to, face) }
+    }
+
     fun forgetIndex(items: List<MediaItem>) { viewModelScope.launch(Dispatchers.IO) { searchIndex.forget(items); loadSearchCache(_items.value.filterNot { it in items }) } }
 
     private val _items = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -96,27 +139,65 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private val _favs = MutableStateFlow(prefs.favorites())
     val favs: StateFlow<Set<Long>> = _favs.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var generation: Map<String, Pair<String, Long>>? = null
+    private val pendingIds = mutableSetOf<Long>()
+    private var collectionChanged = false
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) { refresh() }
+        override fun onChange(selfChange: Boolean, uris: Collection<Uri>, flags: Int) {
+            for (uri in uris) {
+                val id = uri.lastPathSegment?.toLongOrNull()
+                if (id == null) collectionChanged = true else pendingIds.add(id)
+            }
+            if (uris.isEmpty()) collectionChanged = true
+            queueRefresh()
+        }
     }
 
     init {
-        app.contentResolver.registerContentObserver(
-            MediaStore.Files.getContentUri("external"), true, observer
-        )
+        app.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, observer)
+        app.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        app.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        TrashWorker.schedule(app)
         viewModelScope.launch(Dispatchers.IO) { IndexUpdates.revision.sample(2000).collect { loadSearchCache(_items.value) } }
     }
 
-    fun refresh() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                _items.value = repo.load(false)
-                _trash.value = repo.load(true)
-                _expiredTrash.value=com.lumio.gallery.data.TrashRetention.review(getApplication<Application>(),_trash.value)
+    private fun queueRefresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            delay(180)
+            val ids = pendingIds.toSet()
+            val broad = collectionChanged
+            withContext(Dispatchers.IO) { loadMedia(if (broad || ids.isEmpty()) null else ids, broad) }
+            pendingIds.removeAll(ids)
+            if (broad) collectionChanged = false
+        }
+    }
+
+    fun refresh(force: Boolean = false) {
+        if (force) collectionChanged = true
+        queueRefresh()
+    }
+
+    private suspend fun loadMedia(changedIds: Set<Long>?, force: Boolean) {
+        try {
+            val latest = repo.generation()
+            if (generation != latest || force || changedIds != null) {
+                val ids = changedIds.takeIf { generation?.mapValues { it.value.first } == latest.mapValues { it.value.first } }
+                val media = repo.load(false, ids)
+                val trash = repo.load(true, ids)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                fun merge(existing: List<MediaItem>, fresh: List<MediaItem>) =
+                    if (ids == null) fresh else (existing.filterNot { it.id in ids } + fresh)
+                        .sortedWith(compareByDescending<MediaItem> { it.dateMs }.thenByDescending { it.addedSeconds })
+                _items.value = merge(_items.value, media)
+                _trash.value = merge(_trash.value, trash)
+                _expiredTrash.value = com.lumio.gallery.data.TrashRetention.review(getApplication<Application>(), _trash.value)
+                generation = latest
                 indexPhotos(_items.value)
-            } catch (_: SecurityException) {
-                // permission not granted yet
             }
+        } catch (_: SecurityException) {
+            // Access may have been revoked while MediaStore was being queried.
         }
     }
 
@@ -151,6 +232,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 /** scope: all | fav | videos | screenshots | gif | pano | bucket_<id> */
 fun scopeItems(scope: String, items: List<MediaItem>, favs: Set<Long>): List<MediaItem> = when {
     scope == "all" -> items
+    scope == "recent" -> items.sortedByDescending { it.addedSeconds }
     scope == "fav" -> items.filter { it.id in favs }
     scope == "videos" -> items.filter { it.isVideo }
     scope == "screenshots" -> items.filter { it.bucketName.contains("screenshot", ignoreCase = true) }
@@ -167,6 +249,7 @@ fun scopeTitle(scope: String, items: List<MediaItem>): String = when {
     scope == "similar_time" -> "Similar by name and time"
     scope == "duplicates" -> "Duplicate photos"
     scope == "all" -> "Pictures"
+    scope == "recent" -> "Recent"
     scope == "fav" -> "Favourites"
     scope == "videos" -> "Videos"
     scope == "screenshots" -> "Screenshots"

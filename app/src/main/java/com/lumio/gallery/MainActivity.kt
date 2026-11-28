@@ -3,6 +3,7 @@ package com.lumio.gallery
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,6 +35,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lumio.gallery.ui.GalleryApp
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.theme.LumioTheme
@@ -57,25 +60,35 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private val PERMS = arrayOf(
-    Manifest.permission.READ_MEDIA_IMAGES,
-    Manifest.permission.READ_MEDIA_VIDEO,
-    Manifest.permission.ACCESS_MEDIA_LOCATION
-)
+private val libraryPermissions = when {
+    Build.VERSION.SDK_INT >= 34 -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+    )
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+}
 
 @Composable
 private fun Root() {
     val ctx = LocalContext.current
     val vm: GalleryViewModel = viewModel()
-    fun hasAccess() =
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+    fun hasAccess() = libraryPermissions.any {
+        ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
+    }
 
     var granted by remember { mutableStateOf(hasAccess()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        granted = hasAccess()
+        if (granted) vm.refresh(force = Build.VERSION.SDK_INT >= 34 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = hasAccess()
     }
-    LaunchedEffect(granted) { if (granted) vm.refresh() }
+    LaunchedEffect(granted) { if (granted) vm.refresh(force = Build.VERSION.SDK_INT >= 34 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED) }
 
     if (granted) {
         GalleryApp(vm)
@@ -93,7 +106,7 @@ private fun Root() {
                 style = MaterialTheme.typography.bodyLarge
             )
             Spacer(Modifier.height(24.dp))
-            Button(onClick = { launcher.launch(PERMS) }) { Text("Allow access") }
+            Button(onClick = { launcher.launch(libraryPermissions + Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow access") }
         }
     }
 }

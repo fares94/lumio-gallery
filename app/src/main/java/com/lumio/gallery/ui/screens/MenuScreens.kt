@@ -76,18 +76,25 @@ private fun MenuRow(icon: ImageVector, title: String, count: Int?, onClick: () -
 }
 
 @Composable
-fun MenuScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Unit, onPrivate: () -> Unit) {
-    val items by vm.items.collectAsState()
-    val favs by vm.favs.collectAsState()
-    val trash by vm.trash.collectAsState()
-    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
+fun MenuScreen(onScope: (String) -> Unit, onShots: () -> Unit, onTrash: () -> Unit, onPrivate: () -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         ScreenHeader(title = "Menu")
         var settings by remember { mutableStateOf(false) }
-        val rows=listOf(Triple(Icons.Outlined.Videocam,"Videos",{onScope("videos")}),Triple(Icons.Outlined.FavoriteBorder,"Favourites",{onScope("fav")}),Triple(Icons.Outlined.Schedule,"Recent",{onScope("all")}),Triple(Icons.Outlined.Category,"Shot types",onShots),Triple(Icons.Outlined.Lock,"Private album",onPrivate),Triple(Icons.Outlined.Delete,"Recycle bin",onTrash),Triple(Icons.Outlined.Settings,"Settings",{settings=true}))
+        Spacer(Modifier.weight(1f))
+        val rows = listOf(
+            Triple(Icons.Outlined.FavoriteBorder, "Favourites", { onScope("fav") }),
+            Triple(Icons.Outlined.Lock, "Private album", onPrivate),
+            Triple(Icons.Outlined.Schedule, "Recent", { onScope("recent") }),
+            Triple(Icons.Outlined.Delete, "Recycle bin", onTrash),
+            Triple(Icons.Outlined.Settings, "Settings", { settings = true }),
+            Triple(Icons.Outlined.Category, "Shot types", onShots),
+            Triple(Icons.Outlined.Videocam, "Videos", { onScope("videos") })
+        ).sortedWith(compareBy(java.text.Collator.getInstance()) { it.second })
         rows.chunked(4).forEach { row -> Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.SpaceEvenly){row.forEach{(icon,label,action)->Column(Modifier.weight(1f).clickable(onClick=action).padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally){Surface(shape=CircleShape,color=MaterialTheme.colorScheme.surfaceContainerHigh,modifier=Modifier.size(52.dp)){Box(contentAlignment=Alignment.Center){Icon(icon,label)}};Text(label,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=6.dp))}}} }
+        Spacer(Modifier.height(92.dp))
         val context = LocalContext.current
         if(settings)AlertDialog(onDismissRequest={settings=false},title={Text("Appearance")},text={Column{
-        listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark").forEach { (key,label) ->
+        listOf("dark" to "Dark", "system" to "Follow system", "light" to "Light").forEach { (key,label) ->
             ListItem(headlineContent = { Text(label) }, leadingContent = { androidx.compose.material3.RadioButton(selected = com.lumio.gallery.ui.theme.Appearance.mode == key, onClick = { com.lumio.gallery.ui.theme.Appearance.set(context,key) }) }, modifier = Modifier.clickable { com.lumio.gallery.ui.theme.Appearance.set(context,key) })
         }
         }},confirmButton={TextButton(onClick={settings=false}){Text("Done")}})
@@ -137,6 +144,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     val trash by vm.trash.collectAsState()
     val expired by vm.expiredTrash.collectAsState()
     var selected by remember { mutableStateOf(setOf<Long>()) }
+    var confirmDelete by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.refresh()
         selected = emptySet()
@@ -148,7 +156,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(title = "Recycle bin", subtitle = "${trash.size} items · 15 days", onBack = onBack)
-            if(expired.isNotEmpty())TextButton(onClick={launcher.launch(IntentSenderRequest.Builder(vm.deleteForeverIntent(expired)).build())}){Text("Review expired items")}
+            if(expired.isNotEmpty())TextButton(onClick={confirmDelete=expired}){Text("Review expired items")}
             if (trash.isEmpty()) {
                 EmptyState("Recycle bin is empty")
             } else {
@@ -174,7 +182,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                         Text("  Restore $suffix")
                     }
                     Button(onClick = {
-                        launcher.launch(IntentSenderRequest.Builder(vm.deleteForeverIntent(target)).build())
+                        confirmDelete = target
                     }) {
                         Icon(Icons.Outlined.DeleteForever, null)
                         Text("  Delete $suffix")
@@ -183,4 +191,18 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
             }
         }
     }
+    if (confirmDelete.isNotEmpty()) AlertDialog(
+        onDismissRequest = { confirmDelete = emptyList() },
+        title = { Text("Permanently delete ${confirmDelete.size} items?") },
+        text = { Text("These items will be removed from this device.") },
+        confirmButton = {
+            TextButton(onClick = {
+                val request = vm.deleteForeverIntent(confirmDelete)
+                confirmDelete = emptyList()
+                launcher.launch(IntentSenderRequest.Builder(request).build())
+            }) { Text("Delete forever") }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = emptyList() }) { Text("Cancel") } }
+    )
+
 }

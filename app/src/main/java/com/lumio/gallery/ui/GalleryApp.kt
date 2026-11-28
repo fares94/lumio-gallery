@@ -1,5 +1,9 @@
 package com.lumio.gallery.ui
 
+import android.app.Activity
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -31,6 +36,7 @@ import com.lumio.gallery.ui.screens.ShotTypesScreen
 import com.lumio.gallery.ui.screens.TrashScreen
 import com.lumio.gallery.ui.screens.ViewerScreen
 import com.lumio.gallery.ui.screens.SearchScreen
+import com.lumio.gallery.ui.screens.PeopleScreen
 
 private val TAB_ROUTES = setOf("pictures", "albums", "collections", "menu")
 
@@ -41,6 +47,10 @@ fun GalleryApp(vm: GalleryViewModel) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val showNav = route in TAB_ROUTES && !navHidden
+    val context = LocalContext.current
+    var lastBack by remember(route) { mutableStateOf<Long?>(null) }
+    var exitToast by remember { mutableStateOf<Toast?>(null) }
+    var tabSelecting by remember { mutableStateOf(false) }
 
     fun openScope(s: String) { nav.navigate(if (vm.localAlbums.value.firstOrNull { it.id == s }?.kind == "group") "group/$s" else "grid/$s") }
     fun openViewer(scope: String, id: Long) { nav.navigate("viewer/$scope/$id") }
@@ -55,15 +65,14 @@ fun GalleryApp(vm: GalleryViewModel) {
             popExitTransition = { fadeOut(tween(150)) }
         ) {
             composable("pictures") {
-                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed", it.id) }, onSearch = { nav.navigate("search") })
+                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it.id) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it })
             }
-            composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
-            composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }) { openScope(it) } }
+            composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }, { tabSelecting = it }) { openScope(it) } }
+            composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }, { nav.navigate("people") }) { openScope(it) } }
             composable("search") { SearchScreen(vm, { nav.popBackStack() }) { openViewer("search", it.id) } }
             composable("group/{scope}") { e -> com.lumio.gallery.ui.screens.GroupScreen(vm, e.arguments?.getString("scope").orEmpty(), { nav.popBackStack() }) { openScope(it) } }
             composable("menu") {
                 MenuScreen(
-                    vm,
                     onScope = { openScope(it) },
                     onShots = { nav.navigate("shots") },
                     onTrash = { nav.navigate("trash") }, onPrivate = { nav.navigate("private") }
@@ -74,7 +83,7 @@ fun GalleryApp(vm: GalleryViewModel) {
                 arguments = listOf(navArgument("scope") { type = NavType.StringType })
             ) { e ->
                 val s = e.arguments?.getString("scope") ?: "all"
-                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed", it.id) }, onSearch = { nav.navigate("search") })
+                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed:$s", it.id) }, onSearch = { nav.navigate("search") })
             }
             composable(
                 "viewer/{scope}/{id}",
@@ -91,6 +100,13 @@ fun GalleryApp(vm: GalleryViewModel) {
                 val id = e.arguments?.getLong("id") ?: 0L
                 val item = vm.items.value.firstOrNull { it.id == id }
                 if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(item, { nav.popBackStack() }, { vm.refresh() })
+            }
+            composable("people") {
+                PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})
+            }
+            composable("person/{personId}", arguments = listOf(navArgument("personId") { type = NavType.LongType })) { e ->
+                val id = e.arguments?.getLong("personId")
+                PeopleScreen(vm, id, { nav.popBackStack() }, {}, { openViewer("displayed:person_$id", it.id) })
             }
             composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
             composable("trash") { TrashScreen(vm) { nav.popBackStack() } }
@@ -110,6 +126,17 @@ fun GalleryApp(vm: GalleryViewModel) {
                     restoreState = true
                 }
             }
+        }
+    }
+    BackHandler(route in TAB_ROUTES && !tabSelecting) {
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastBack
+        exitToast?.cancel()
+        if (previous != null && now - previous <= 2000L) {
+            (context as? Activity)?.finish()
+        } else {
+            lastBack = now
+            exitToast = Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).also { it.show() }
         }
     }
 }

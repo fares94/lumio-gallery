@@ -28,24 +28,20 @@ class MediaRepository(private val ctx: Context) {
         MediaColumns.DATE_EXPIRES
     )
 
-    fun load(trashed: Boolean): List<MediaItem> {
+    fun generation(): Map<String, Pair<String, Long>> = MediaStore.getExternalVolumeNames(ctx).associateWith { volume ->
+        MediaStore.getVersion(ctx, volume) to MediaStore.getGeneration(ctx, volume)
+    }
+
+    fun load(trashed: Boolean, ids: Set<Long>? = null): List<MediaItem> {
+        if (ids != null && ids.size > 200) return ids.chunked(200).flatMap { load(trashed, it.toSet()) }
+        if (ids?.isEmpty() == true) return emptyList()
         val out = ArrayList<MediaItem>()
         val args = Bundle().apply {
-            putString(
-                ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${FileColumns.MEDIA_TYPE} IN (?, ?)"
-            )
-            putStringArray(
-                ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf(
-                    FileColumns.MEDIA_TYPE_IMAGE.toString(),
-                    FileColumns.MEDIA_TYPE_VIDEO.toString()
-                )
-            )
-            putString(
-                ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
-                "${MediaColumns.DATE_TAKEN} DESC, ${MediaColumns.DATE_ADDED} DESC"
-            )
+            val mediaTypes = arrayOf(FileColumns.MEDIA_TYPE_IMAGE.toString(), FileColumns.MEDIA_TYPE_VIDEO.toString())
+            val matchesId = if (ids == null) "" else " AND ${FileColumns._ID} IN (${ids.joinToString(",") { "?" }})"
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${FileColumns.MEDIA_TYPE} IN (?, ?)$matchesId")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, mediaTypes + ids.orEmpty().map(Long::toString))
+            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaColumns.DATE_TAKEN} DESC, ${MediaColumns.DATE_ADDED} DESC")
             putInt(
                 MediaStore.QUERY_ARG_MATCH_TRASHED,
                 if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE
@@ -89,7 +85,7 @@ class MediaRepository(private val ctx: Context) {
                     size = c.getLong(iSize),
                     width = c.getInt(iW),
                     height = c.getInt(iH),
-                    modifiedSeconds = c.getLong(iModified), relativePath=c.getString(iPath).orEmpty(), expiresSeconds=c.getLong(iExpires)
+                    modifiedSeconds = c.getLong(iModified), relativePath=c.getString(iPath).orEmpty(), expiresSeconds=c.getLong(iExpires), addedSeconds=added
                 )
             }
         }

@@ -116,7 +116,7 @@ fun AlbumCard(name: String, count: Int, cover: MediaItem?, aspect: Float, onClic
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) -> Unit) {
+fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: (Boolean) -> Unit, onOpen: (String) -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     var cols by remember { mutableIntStateOf(vm.columns("albums", 3)) }
@@ -143,6 +143,8 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) ->
     val others = all.filter { it.scope !in essentialIds && it.scope !in hidden }
     fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id }
     fun clickAlbum(id: String) { if (selecting) toggle(id) else onOpen(id) }
+    androidx.compose.runtime.LaunchedEffect(selecting) { onSelectionChange(selecting) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSelectionChange(false) } }
     BackHandler(selecting) { selecting = false; selected = emptySet() }
     val aspect = if (cols == 1) 1.8f else 0.8f
 
@@ -157,10 +159,10 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) ->
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Album options") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; selecting = true; selected = emptySet(); expanded = true })
-                        DropdownMenuItem(text = { Text("Select essential albums") }, onClick = { menu = false; selected = essentialIds; dialog = "essential" })
-                        DropdownMenuItem(text = { Text("Hide albums") }, onClick = { menu = false; selected = hidden; dialog = "hide" })
                         DropdownMenuItem(text = { Text("Delete duplicates") }, onClick = { menu = false; onOpen("duplicates") })
+                        DropdownMenuItem(text = { Text("Hide albums") }, onClick = { menu = false; selected = hidden; dialog = "hide" })
+                        DropdownMenuItem(text = { Text("Pin albums") }, onClick = { menu = false; selected = essentialIds; dialog = "essential" })
+                        DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; selecting = true; selected = emptySet(); expanded = true })
                     }
                 }
             }
@@ -180,7 +182,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) ->
             ) {
                 if (essentials.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("Essential albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 6.dp))
+                        Text("Pinned albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 6.dp))
                     }
                     items(essentials, key = { "e_" + it.scope }) { a ->
                         AlbumCard(if (a.scope in selected && selecting) "✓ ${a.name}" else a.name, a.count, a.cover, aspect) { clickAlbum(a.scope) }
@@ -208,7 +210,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) ->
     }
     if (dialog.isNotEmpty()) {
         val mode = dialog
-        val title = when (mode) { "essential" -> "Select essential albums"; "hide" -> "Hide albums"; "auto" -> "Create auto album"; "group" -> "Create group"; else -> "Create album" }
+        val title = when (mode) { "essential" -> "Pin albums"; "hide" -> "Hide albums"; "auto" -> "Create auto album"; "group" -> "Create group"; else -> "Create album" }
         AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(title) }, text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 if (mode !in listOf("essential", "hide")) OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
@@ -225,15 +227,16 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) ->
 }
 
 @Composable
-fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (String) -> Unit) {
+fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -> Unit, onOpen: (String) -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
-    val entries = remember(items, favs) {
+    val people by vm.people.collectAsState()
+    val entries = remember(items, favs, people) {
         listOf("screenshots" to "Screenshots", "videos" to "Videos", "fav" to "Favourites", "gif" to "GIFs", "pano" to "Panoramas")
             .map { (s, n) ->
                 val l = scopeItems(s, items, favs)
                 AlbumEntry(s, n, l.size, l.firstOrNull())
-            }.filter { it.count > 0 }
+            }.filter { it.count > 0 } + AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader(title = "Collections") { IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Smart search") } }
@@ -248,7 +251,7 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onOpen: (Strin
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(entries, key = { it.scope }) { a ->
-                    AlbumCard(a.name, a.count, a.cover, 1.1f) { onOpen(a.scope) }
+                    AlbumCard(a.name, a.count, a.cover, 1.1f) { if (a.scope == "people") onPeople() else onOpen(a.scope) }
                 }
             }
         }

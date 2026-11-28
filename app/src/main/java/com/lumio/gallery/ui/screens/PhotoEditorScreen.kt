@@ -107,9 +107,35 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
             }) { Text("Save") }
             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert,"More") }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; tab = "Resize" })
                     DropdownMenuItem(text = { Text("Save a copy") }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
                     DropdownMenuItem(text = { Text("Save as") }, onClick = { menu = false; saveDialog = true })
-                    DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; tab = "Resize" })
+                    DropdownMenuItem(
+                        text = { Text("Set as wallpaper") }, enabled = source != null && !busy, onClick = {
+                            menu = false
+                            val state = edit
+                            busy = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        val original = readBitmap(ctx, item.uri)
+                                        try {
+                                            val output = renderPhoto(original, state)
+                                            try { android.app.WallpaperManager.getInstance(ctx).setBitmap(output) }
+                                            finally { output.recycle() }
+                                        } finally {
+                                            original.recycle()
+                                        }
+                                    }
+                                    message = "Wallpaper set"
+                                } catch (_: Exception) {
+                                    message = "Could not set wallpaper"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    )
                 }
             }
         }
