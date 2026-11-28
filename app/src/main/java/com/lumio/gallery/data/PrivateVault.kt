@@ -121,7 +121,7 @@ class PrivateVault internal constructor(private val context: Context, private va
     }
 
     private fun syncCurrentDirectory() {
-        val directory = Os.open(current.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        val directory = Os.open(current.absolutePath, OsConstants.O_RDONLY, 0)
         try { Os.fsync(directory) } finally { Os.close(directory) }
     }
 
