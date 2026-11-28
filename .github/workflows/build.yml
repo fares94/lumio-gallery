@@ -20,12 +20,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+          cache-read-only: false
       - uses: actions/download-artifact@v4
         with:
           name: LumioGallery-release-apk
           path: previous
           github-token: ${{ github.token }}
-          run-id: 46125424918
+          run-id: 46132775720
       - name: Build and verify the signed Android release
         env:
           LUMIO_KEYSTORE_BASE64: ${{ secrets.LUMIO_KEYSTORE_BASE64 }}
@@ -37,7 +38,7 @@ jobs:
           printf '%s' "$LUMIO_KEYSTORE_BASE64" | base64 --decode > "$LUMIO_KEYSTORE_PATH"
           chmod 600 "$LUMIO_KEYSTORE_PATH"
           trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
-          gradle -PtestAbi=x86_64 testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest --stacktrace
+          gradle --build-cache -PtestAbi=x86_64 testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest --stacktrace
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           apk=app/build/outputs/apk/release/app-release.apk
           certificate() {
@@ -46,17 +47,17 @@ jobs:
           cert=$(certificate "$apk")
           test "$cert" = "$(certificate previous/app-release.apk)"
           test "$cert" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
-          printf 'Matching V0.6.0 certificate %s\n' "$cert"
+          printf 'Matching V0.6.1 certificate %s\n' "$cert"
           aapt="$(dirname "$signer")/aapt"
           identity=$("$aapt" dump badging "$apk" | grep -E '^package:|^native-code:')
           printf '%s\n' "$identity"
           [[ "$identity" == *"name='com.lumio.gallery'"* ]]
-          [[ "$identity" == *"versionCode='7'"* && "$identity" == *"versionName='0.6.1'"* ]]
+          [[ "$identity" == *"versionCode='8'"* && "$identity" == *"versionName='0.6.2'"* ]]
           test "$(grep '^native-code:' <<<"$identity" | xargs)" = "native-code: arm64-v8a"
           permissions=$("$aapt" dump permissions "$apk")
-          ! grep -Fq "android.permission.INTERNET" <<<"$permissions"
+          if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then exit 1; fi
           entries=$(unzip -Z1 "$apk")
-          ! grep -Ei 'tesseract|traineddata|tessdata|libleptonica' <<<"$entries"
+          if grep -Ei 'tesseract|traineddata|tessdata|libleptonica' <<<"$entries"; then exit 1; fi
           "$(dirname "$signer")/zipalign" -c -P 16 4 "$apk"
           wc -c previous/app-release.apk "$apk"
       - uses: actions/upload-artifact@v4
@@ -85,7 +86,7 @@ jobs:
           name: LumioGallery-release-apk
           path: previous
           github-token: ${{ github.token }}
-          run-id: 46125424918
+          run-id: 46132775720
       - uses: actions/download-artifact@v4
         with:
           name: lumio-instrumentation

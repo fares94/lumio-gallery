@@ -14,6 +14,7 @@ import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 fun isCharging(context: Context): Boolean = (
@@ -29,11 +30,15 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             try {
                 val repository = MediaRepository(applicationContext)
                 val checkpoint = applicationContext.getSharedPreferences("lumio_index_generation_v3", Context.MODE_PRIVATE)
-                val generation = repository.generation().toSortedMap().toString() + ":" + checkpoint.getLong("revision", 0)
+                val generation = "isolated:" + repository.generation().toSortedMap().toString() + ":" + checkpoint.getLong("revision", 0)
                 if (checkpoint.getString("completed", null) == generation) return@withLock Result.success()
                 val pending = queue.takeIf { queuedGeneration == generation } ?: ArrayDeque(
                     index.pending(repository.load(false))
-                ).also { queue = it; queuedGeneration = generation }
+                ).also {
+                    queue = it
+                    queuedGeneration = generation
+                    hasDeferredItems = false
+                }
                 val power = applicationContext.getSystemService(PowerManager::class.java)
                 val start = SystemClock.elapsedRealtime()
                 if (pending.isNotEmpty()) SmartModels(applicationContext).use { models ->
@@ -42,13 +47,16 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         if (!isCharging(applicationContext) || (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE ||
                             SystemClock.elapsedRealtime() - start >= TimeUnit.MINUTES.toMillis(7)
                         ) return@withLock Result.retry()
-                        index.index(pending.first(), models)
-                        pending.removeFirst()
+                        if (!indexNextItem(pending) { index.index(it, models) }) {
+                            hasDeferredItems = true
+                            faceEdits.incrementAndGet()
+                        }
                         yield()
                     }
                 }
                 if (pending.isNotEmpty()) return@withLock Result.retry()
-                checkpoint.edit().putString("completed", generation).apply()
+                if (!hasDeferredItems) checkpoint.edit().putString("completed", generation).apply()
+                // An unindexed item stays pending for the next scheduled pass, after the rest of this queue.
                 queue = ArrayDeque()
                 queuedGeneration = null
                 Result.success()
@@ -68,6 +76,7 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     companion object {
         private val lock = Mutex()
         private var queuedGeneration: String? = null
+        private var hasDeferredItems = false
         private var queue = ArrayDeque<MediaItem>()
 
         @Synchronized
@@ -86,4 +95,22 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS).build())
         }
     }
+}
+
+
+internal suspend fun <T> indexNextItem(
+    pending: ArrayDeque<T>,
+    timeoutMillis: Long = 45_000,
+    index: suspend (T) -> Boolean
+): Boolean {
+    val item = pending.first()
+    val completed = try {
+        withTimeoutOrNull(timeoutMillis) { index(item) } == true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+    pending.removeFirst()
+    return completed
 }

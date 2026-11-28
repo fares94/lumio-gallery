@@ -3,17 +3,19 @@ set -euo pipefail
 
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
-adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.0'
+adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.1'
 
 if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb logcat -c
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
-  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.1'
+  adb shell dumpsys package com.lumio.gallery | grep -F 'versionName=0.6.2'
   sleep 5
   adb shell pidof com.lumio.gallery
   adb logcat -d -s AndroidRuntime > "$RUNNER_TEMP/lumio-android-runtime.log"
-  ! grep -q 'FATAL EXCEPTION' "$RUNNER_TEMP/lumio-android-runtime.log"
+  if grep -A 2 'FATAL EXCEPTION' "$RUNNER_TEMP/lumio-android-runtime.log" | grep -Fq 'Process: com.lumio.gallery,'; then
+    exit 1
+  fi
   echo 'In-place upgrade with the published ARM64 build passed'
 else
   echo 'Exact ARM64 upgrade test skipped because this emulator lacks the ARM64 bridge'

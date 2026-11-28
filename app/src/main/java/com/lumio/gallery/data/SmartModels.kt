@@ -74,9 +74,16 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
         }
         val shape = longArrayOf(1, 3, image.height.toLong(), image.width.toLong())
         return OnnxTensor.createTensor(environment, FloatBuffer.wrap(input), shape).use { tensor ->
-            OrtSession.RunOptions().use { options ->
+            val options = OrtSession.RunOptions()
+            var closed = false
+            try {
                 suspendCancellableCoroutine { continuation ->
-                    continuation.invokeOnCancellation { runCatching { options.setTerminate(true) } }
+                    continuation.invokeOnCancellation {
+                        synchronized(options) {
+                            if (!closed) runCatching { options.setTerminate(true) }
+                            Unit
+                        }
+                    }
                     if (continuation.isActive) {
                         try {
                             val result = session.run(mapOf(session.inputNames.single() to tensor), options).use(read)
@@ -85,6 +92,11 @@ internal class SmartModels(private val context: Context) : AutoCloseable {
                             if (continuation.isActive) continuation.resumeWithException(e)
                         }
                     }
+                }
+            } finally {
+                synchronized(options) {
+                    closed = true
+                    options.close()
                 }
             }
         }

@@ -116,6 +116,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     val people = _people.asStateFlow()
 
     private fun loadSearchCache(items: List<MediaItem>) {
+        val pending = try { searchIndex.pending(items) } catch (_: Exception) { return }
+        if (items == _items.value) _indexProgress.value = items.size - pending.size
         val records = try { searchIndex.snapshot(items) } catch (_: Exception) { return }
         val tags = try { tagStore.snapshot(items) } catch (_: Exception) { emptyMap() }
         tagValues.value = tags
@@ -125,7 +127,6 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             for (face in person.faces) names.getOrPut(face.item.id) { mutableSetOf() }.add(person.name)
         }
         _people.value = people
-        _indexProgress.value = items.size - searchIndex.pending(items).size
         _searchRecords.value = items.mapNotNull { item ->
             val record = records[item.id]
             val extra = (listOf(tags[item.id].orEmpty()) + names[item.id].orEmpty()).filter { it.isNotBlank() }

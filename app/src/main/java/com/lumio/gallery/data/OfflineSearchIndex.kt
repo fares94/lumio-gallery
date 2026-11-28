@@ -56,7 +56,8 @@ private class IndexDb(context: Context, private val encryption: IndexEncryption)
 
 class OfflineSearchIndex(private val context: Context) {
     private val encryption by lazy { IndexEncryption(context) }
-    private val db by lazy { IndexDb(context.applicationContext, encryption) }
+    private val database = lazy { IndexDb(context.applicationContext, encryption) }
+    private val db by database
     private val peopleMatcher by lazy { PeopleMatcher(encryption) }
     private val prefs by lazy {
         val old = context.getSharedPreferences("offline_search_v1", Context.MODE_PRIVATE)
@@ -116,7 +117,7 @@ class OfflineSearchIndex(private val context: Context) {
         "records", arrayOf("words", "hash", "exact", "smart"), "k=?", arrayOf(key(item)), null, null, null
     ).use { c -> if (c.moveToFirst()) readRecord(c, 0) to c.getInt(3) else null }
 
-    internal suspend fun index(item: MediaItem, models: SmartModels) {
+    internal suspend fun index(item: MediaItem, models: SmartModels): Boolean {
         val cached = cached(item)
         val old = cached?.first ?: legacy(item)
         val rebuildVisualOnly = cached?.second == 2
@@ -164,14 +165,15 @@ class OfflineSearchIndex(private val context: Context) {
                 val database = db.writableDatabase
                 database.beginTransaction()
                 try {
-                    if (!stillAvailable(item)) return
+                    if (!stillAvailable(item)) return false
                     database.update("records", ContentValues().apply { put("k", currentKey) }, "k=?", arrayOf(previous.first))
                     database.setTransactionSuccessful()
                 } finally {
                     database.endTransaction()
                 }
-                if (previous.second == 2) index(item, models) else IndexUpdates.changed()
-                return
+                if (previous.second == 2) return index(item, models)
+                IndexUpdates.changed()
+                return true
             }
             val bitmap = runCatching { readBitmap(context, item.uri, 1500) }.getOrNull()
             if (bitmap != null) {
@@ -195,7 +197,7 @@ class OfflineSearchIndex(private val context: Context) {
         database.beginTransaction()
         try {
             // Serialize with index removal after a media file enters the private album.
-            if (!stillAvailable(item)) return
+            if (!stillAvailable(item)) return false
             val values = ContentValues().apply {
                 put("k", k)
                 put("uri", uriKey(item))
@@ -215,6 +217,7 @@ class OfflineSearchIndex(private val context: Context) {
             database.endTransaction()
         }
         IndexUpdates.changed()
+        return true
     }
 
     private fun stillAvailable(item: MediaItem): Boolean = runCatching {
@@ -290,7 +293,7 @@ class OfflineSearchIndex(private val context: Context) {
         edit.apply()
         IndexUpdates.changed()
     }
-    fun close() { db.close() }
+    fun close() { if (database.isInitialized()) db.close() }
 }
 
 fun visualHash(bitmap: Bitmap): Long {
