@@ -36,7 +36,7 @@ class ViewportAndHeaderTest {
         val saved = mutableListOf<List<Pair<Float, Float>>>()
         compose.setContent {
             Box(
-                Modifier.fillMaxSize().testTag("editor").paintOrZoom("Draw", true,
+                Modifier.fillMaxSize().testTag("editor").paintOrZoom("Draw", true, true, {},
                     { viewport.value }, { viewport.value = it }, {}, { saved.add(it) })
             )
         }
@@ -63,6 +63,38 @@ class ViewportAndHeaderTest {
             assertEquals(1, saved.size)
             assertEquals(wanted.first, saved.single().first().first, .01f)
             assertEquals(wanted.second, saved.single().first().second, .01f)
+        }
+    }
+
+    @Test fun drawHoldRestartsAfterMovementAndQuickReleaseStaysFreehand() {
+        val corrected = java.util.concurrent.atomic.AtomicInteger()
+        val strokes = mutableListOf<List<Pair<Float, Float>>>()
+        compose.setContent {
+            Box(Modifier.fillMaxSize().testTag("ink").paintOrZoom(
+                "Draw", true, true, { corrected.incrementAndGet() }, { PhotoViewport() },
+                {}, {}, { strokes.add(it) }
+            ))
+        }
+        val ink = compose.onNodeWithTag("ink")
+        fun startStroke() {
+            ink.performTouchInput {
+                down(center - Offset(width * .35f, 0f))
+                moveTo(0, center + Offset(0f, width * .018f))
+            }
+        }
+        startStroke()
+        ink.performTouchInput { moveTo(0, center + Offset(width * .35f, 0f)); up() }
+        compose.runOnIdle { assertEquals(3, strokes.single().size); assertEquals(0, corrected.get()) }
+        startStroke()
+        android.os.SystemClock.sleep(260)
+        ink.performTouchInput { moveTo(0, center + Offset(width * .35f, 0f)) }
+        android.os.SystemClock.sleep(270)
+        assertEquals(0, corrected.get())
+        compose.waitUntil(3_000) { corrected.get() == 1 }
+        ink.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(2, strokes.size)
+            assertEquals(2, strokes.last().size)
         }
     }
 

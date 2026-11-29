@@ -453,7 +453,7 @@ fun ViewerScreen(
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }
                     IconButton(onClick = {
-                        deleteTarget = current
+                        if (pendingTrash == null) deleteTarget = current
                     }) {
                         Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color.White)
                     }
@@ -534,7 +534,12 @@ fun ViewerScreen(
             onDelete = {
                 deleteTarget = null
                 pendingTrash = target
-                launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(target))).build())
+                runCatching {
+                    launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(target))).build())
+                }.onFailure {
+                    pendingTrash = null
+                    Toast.makeText(ctx, "Could not move item to the Recycle bin", Toast.LENGTH_SHORT).show()
+                }
             }
         )
     }

@@ -17,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -29,6 +32,7 @@ import com.lumio.gallery.data.MediaItem
 internal fun DeleteMediaSheet(
     items: List<MediaItem>, permanent: Boolean = false, onCancel: () -> Unit, onDelete: () -> Unit
 ) {
+    var submitted by remember(items, permanent) { mutableStateOf(false) }
     val videos = remember(items) { items.count { it.isVideo } }
     val kind = when {
         videos == 0 -> R.plurals.delete_photos
@@ -58,7 +62,13 @@ internal fun DeleteMediaSheet(
             ) {
                 TextButton(onClick = onCancel) { Text(stringResource(R.string.delete_cancel)) }
                 Button(
-                    onClick = onDelete,
+                    enabled = !submitted,
+                    onClick = {
+                        if (!submitted) {
+                            submitted = true
+                            onDelete()
+                        }
+                    },
                     colors = if (permanent) ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError

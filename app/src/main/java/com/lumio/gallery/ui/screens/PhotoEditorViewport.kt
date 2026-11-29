@@ -1,5 +1,6 @@
 package com.lumio.gallery.ui.screens
 
+import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -11,6 +12,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.lumio.gallery.data.StrokePoint
+import com.lumio.gallery.data.recognizeStroke
 import kotlin.math.abs
 
 internal fun Modifier.peekOriginal(onPeek: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
@@ -63,10 +67,11 @@ internal data class PhotoViewport(val scale: Float = 1f, val offset: Offset = Of
 
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun Modifier.paintOrZoom(
-    tool: String, canPaint: Boolean, current: () -> PhotoViewport,
+    tool: String, canPaint: Boolean, smartInk: Boolean, onShape: () -> Unit,
+    current: () -> PhotoViewport,
     onViewport: (PhotoViewport) -> Unit, onDraft: (List<Pair<Float, Float>>) -> Unit,
     onStroke: (List<Pair<Float, Float>>) -> Unit
-): Modifier = pointerInput(tool, canPaint) {
+): Modifier = pointerInput(tool, canPaint, smartInk) {
     awaitEachGesture {
         val first = awaitFirstDown()
         if (size.width <= 0 || size.height <= 0) return@awaitEachGesture
@@ -84,14 +89,37 @@ internal fun Modifier.paintOrZoom(
             onDraft(points.toList())
         }
         var multiTouch = false
+        var holdAnchor = first.position
+        val tolerance = 3.dp.toPx()
+        var recognitionAt = if (smartInk) SystemClock.uptimeMillis() + 500L else null
+        var correction: List<Pair<Float, Float>>? = null
         try {
-            do {
-                val event = awaitPointerEvent()
+            while (true) {
+                val deadline = recognitionAt
+                val event = if (deadline == null) awaitPointerEvent() else {
+                    withTimeoutOrNull((deadline - SystemClock.uptimeMillis()).coerceAtLeast(1L)) {
+                        awaitPointerEvent()
+                    }
+                }
+                if (event == null) {
+                    recognitionAt = null
+                    val fit = recognizeStroke(points.map { (x, y) ->
+                        StrokePoint(x.toDouble() * size.width, y.toDouble() * size.height)
+                    }, (24.dp.toPx() / current().scale).toDouble())
+                    if (fit != null) {
+                        correction = fit.points.map { (it.x / size.width).toFloat() to (it.y / size.height).toFloat() }
+                        onDraft(checkNotNull(correction))
+                        onShape()
+                    }
+                    continue
+                }
                 if (event.changes.any { it.isConsumed }) break
                 val pressed = event.changes.count { it.pressed }
                 if (pressed >= 2) {
                     if (!multiTouch) {
                         multiTouch = true
+                        recognitionAt = null
+                        correction = null
                         points.clear()
                         onDraft(emptyList())
                     }
@@ -101,12 +129,20 @@ internal fun Modifier.paintOrZoom(
                     }
                 } else if (canPaint && !multiTouch) {
                     val change = event.changes.firstOrNull { it.id == first.id } ?: break
+                    if (smartInk && ((change.position - holdAnchor).getDistance() > tolerance ||
+                            change.historical.any { (it.position - holdAnchor).getDistance() > tolerance })) {
+                        holdAnchor = change.position
+                        recognitionAt = SystemClock.uptimeMillis() + 500L
+                        correction = null
+                    }
                     change.historical.forEach { add(it.position) }
                     add(change.position)
-                    if (pressed == 0) onStroke(points.toList()) else onDraft(points.toList())
+                    val stroke = correction ?: points.toList()
+                    if (pressed == 0) onStroke(stroke) else onDraft(stroke)
                 }
                 if (canPaint || multiTouch) event.changes.forEach { it.consume() }
-            } while (pressed != 0)
+                if (pressed == 0) break
+            }
         } finally {
             onDraft(emptyList())
         }

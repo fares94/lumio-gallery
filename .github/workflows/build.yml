@@ -21,11 +21,11 @@ jobs:
         with:
           gradle-version: "8.7"
           cache-read-only: false
-      - name: Download the published v0.7.4 baseline
+      - name: Download the published v0.7.5 baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.7.4 --pattern LumioGallery-0.7.4-arm64-v8a.apk --output previous-release.apk
+          gh release download v0.7.5 --pattern LumioGallery-0.7.5-arm64-v8a.apk --output previous-release.apk
           mkdir -p previous
           mv previous-release.apk previous/app-release.apk
       - name: Build and verify the signed Android release
@@ -39,9 +39,23 @@ jobs:
           printf '%s' "$LUMIO_KEYSTORE_BASE64" | base64 --decode > "$LUMIO_KEYSTORE_PATH"
           chmod 600 "$LUMIO_KEYSTORE_PATH"
           trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
-          gradle --build-cache -PtestAbi=x86_64 assembleRelease assembleDebug assembleDebugAndroidTest
+          gradle --build-cache -PtestAbi=x86_64 testDebugUnitTest \
+            --tests 'com.lumio.gallery.DurationTest' \
+            --tests 'com.lumio.gallery.FaceConfidenceTest' \
+            --tests 'com.lumio.gallery.IndexPolicyTest' \
+            --tests 'com.lumio.gallery.IndexQueueTest' \
+            --tests 'com.lumio.gallery.SmartSearchTermsTest' \
+            --tests 'com.lumio.gallery.StrokeShapeTest' \
+            assembleRelease assembleDebug assembleDebugAndroidTest
+          python3 - <<'PYTEST'
+          import glob
+          from xml.etree import ElementTree
+          for report in sorted(glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')):
+              suite = ElementTree.parse(report).getroot()
+              print(suite.get('name'), suite.get('tests'), suite.get('failures'), suite.get('errors'))
+          PYTEST
           test -s app/build/outputs/mapping/release/mapping.txt
-          echo 'd047cca30a50d3ffb55b32eb46ca4320a2040e5431ced8324a5e94ab61e49322  previous/app-release.apk' | sha256sum -c
+          echo 'cec1cc7b9df13ac0ff9898898389bb1bd6d179a4a05d0d8b2ff394ed326ffd0d  previous/app-release.apk' | sha256sum -c
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           apk=app/build/outputs/apk/release/app-release.apk
           certificate() {
@@ -50,12 +64,12 @@ jobs:
           cert=$(certificate "$apk")
           test "$cert" = "$(certificate previous/app-release.apk)"
           test "$cert" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
-          printf 'Matching V0.7.4 certificate %s\n' "$cert"
+          printf 'Matching V0.7.5 certificate %s\n' "$cert"
           aapt="$(dirname "$signer")/aapt"
           identity=$("$aapt" dump badging "$apk" | grep -E '^package:|^native-code:')
           printf '%s\n' "$identity"
           [[ "$identity" == *"name='com.lumio.gallery'"* ]]
-          [[ "$identity" == *"versionCode='22'"* && "$identity" == *"versionName='0.7.5'"* ]]
+          [[ "$identity" == *"versionCode='23'"* && "$identity" == *"versionName='0.7.6.2'"* ]]
           test "$(grep '^native-code:' <<<"$identity" | xargs)" = "native-code: arm64-v8a"
           permissions=$("$aapt" dump permissions "$apk")
           if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then exit 1; fi
@@ -90,12 +104,12 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: current
-      - name: Download the published v0.7.4 baseline
+      - name: Download the published v0.7.5 baseline
         if: matrix.api == 35
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.7.4 --pattern LumioGallery-0.7.4-arm64-v8a.apk --output previous-release.apk
+          gh release download v0.7.5 --pattern LumioGallery-0.7.5-arm64-v8a.apk --output previous-release.apk
           mkdir -p previous
           mv previous-release.apk previous/app-release.apk
       - uses: actions/download-artifact@v4
@@ -118,7 +132,7 @@ jobs:
 
 
   publish:
-    if: github.ref == 'refs/heads/theme-batch-3'
+    if: github.ref == 'refs/heads/shape-theme-ab'
     needs: [build, android-checks]
     runs-on: ubuntu-latest
     permissions:
@@ -131,17 +145,17 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: release
-      - name: Publish the verified v0.7.5 APK
+      - name: Publish the verified v0.7.6.2 APK
         run: |
           set -euo pipefail
           export GH_REPO="$GITHUB_REPOSITORY"
-          tag=v0.7.5
-          name=LumioGallery-0.7.5-arm64-v8a.apk
+          tag=v0.7.6.2
+          name=LumioGallery-0.7.6.2-arm64-v8a.apk
           apk="release/$name"
           mv release/app-release.apk "$apk"
           digest="sha256:$(sha256sum "$apk" | cut -d' ' -f1)"
-          gh release create "$tag" "$apk" --draft --target "$GITHUB_SHA" --title "Lumio Gallery 0.7.5" \
-            --notes "Seven theme colors, including Android Dynamic Color, with independent light and dark settings."
+          gh release create "$tag" "$apk" --draft --target "$GITHUB_SHA" --title "Lumio Gallery 0.7.6.2" \
+            --notes "Blue and Black theme fixes, bounded collage dividers, draw-and-hold shape correction, and single batch media requests."
           gh api "repos/$GITHUB_REPOSITORY/releases" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg name "$name" --arg digest "$digest" \
             'any(.[]; .tag_name == $tag and .draft and .target_commitish == $sha and any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest))'
           gh release edit "$tag" --draft=false

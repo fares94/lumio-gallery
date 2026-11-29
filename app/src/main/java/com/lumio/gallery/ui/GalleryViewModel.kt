@@ -278,14 +278,16 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val cr get() = getApplication<Application>().contentResolver
 
+    private fun batchUris(list: List<MediaItem>) = list.map { it.uri }.distinct()
+
     fun trashIntent(list: List<MediaItem>): IntentSender =
-        MediaStore.createTrashRequest(cr, list.map { it.uri }, true).intentSender
+        MediaStore.createTrashRequest(cr, batchUris(list), true).intentSender
 
     fun restoreIntent(list: List<MediaItem>): IntentSender =
-        MediaStore.createTrashRequest(cr, list.map { it.uri }, false).intentSender
+        MediaStore.createTrashRequest(cr, batchUris(list), false).intentSender
 
     fun deleteForeverIntent(list: List<MediaItem>): IntentSender =
-        MediaStore.createDeleteRequest(cr, list.map { it.uri }).intentSender
+        MediaStore.createDeleteRequest(cr, batchUris(list)).intentSender
 
     override fun onCleared() {
         searchIndex.close()

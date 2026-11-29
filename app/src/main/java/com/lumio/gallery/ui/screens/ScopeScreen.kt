@@ -215,7 +215,7 @@ fun ScopeScreen(
                 enabled = selected.isNotEmpty(),
                 onShare = { shareItems(ctx, chosen) },
                 onFavorite = { vm.toggleFav(selected); exitSelection() },
-                onDelete = { deleteSelection = chosen }, onCreate = { creating = true }, onMore = { more = true }
+                onDelete = { if (pendingTrash.isEmpty()) deleteSelection = chosen }, onCreate = { creating = true }, onMore = { more = true }
             )
         }
     }
@@ -225,7 +225,12 @@ fun ScopeScreen(
         onDelete = {
             pendingTrash = deleteSelection
             deleteSelection = emptyList()
-            launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(pendingTrash)).build())
+            runCatching {
+                launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(pendingTrash)).build())
+            }.onFailure {
+                pendingTrash = emptyList()
+                message = "Could not move items to the Recycle bin"
+            }
         }
     )
     coverDialog()

@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -30,6 +34,62 @@ import org.junit.Test
 
 class PhotoEditorToolsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun correctedStrokeUndoAndRedoAreOneEdit() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = Prefs(context)
+        val oldColor = prefs.photoBrushColor
+        val oldWidth = prefs.photoBrushSize
+        val ticks = java.util.concurrent.atomic.AtomicInteger()
+        val uri = writeMedia(context, "editor-shape.png", "image/png", "Pictures/Lumio") {
+            val bitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+            try { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            finally { bitmap.recycle() }
+        }
+        try {
+            prefs.photoBrushColor = Color.BLUE
+            prefs.photoBrushSize = .028f
+            val haptics = object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                    if (hapticFeedbackType == HapticFeedbackType.TextHandleMove) ticks.incrementAndGet()
+                }
+            }
+            val item = MediaItem(810, uri, "editor-shape.png", 1, false, "image/png", 1, "Lumio", 0, 1, 120, 60, 1)
+            compose.setContent {
+                CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                    MaterialTheme { PhotoEditorScreen(viewModel(), item, {}, {}, { _, _ -> }) }
+                }
+            }
+            val preview = compose.onNodeWithContentDescription("Photo preview")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Photo preview").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Editing tools").performScrollToIndex(4)
+            compose.onNodeWithText("Draw").performClick()
+            preview.performTouchInput {
+                down(center - Offset(width * .33f, 0f))
+                moveTo(0, center + Offset(0f, height * .04f))
+                moveTo(0, center + Offset(width * .33f, 0f))
+            }
+            compose.waitUntil(3_000) { ticks.get() == 1 }
+            preview.performTouchInput { up() }
+            fun centerColor(): Int {
+                val image = preview.captureToImage().toPixelMap()
+                return image[image.width / 2, image.height / 2].toArgb()
+            }
+            fun blueInkVisible(): Boolean {
+                val color = centerColor()
+                return Color.blue(color) > 225 && Color.red(color) < 110
+            }
+            compose.waitUntil(5_000) { blueInkVisible() }
+            compose.onNodeWithText("Undo").performClick().assertIsNotEnabled()
+            compose.waitUntil(5_000) { centerColor() == Color.WHITE }
+            compose.onNodeWithText("Redo").performClick().assertIsNotEnabled()
+            compose.waitUntil(5_000) { blueInkVisible() }
+        } finally {
+            prefs.photoBrushColor = oldColor
+            prefs.photoBrushSize = oldWidth
+            context.contentResolver.delete(uri, null, null)
+        }
+    }
 
     @Test fun straightenHasNoEmptyCornersAndUsesTheExportTransform() {
         val bitmap = Bitmap.createBitmap(120, 64, Bitmap.Config.ARGB_8888)

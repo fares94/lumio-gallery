@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-run_settings_tests() {
+run_tests() {
   local report
-  report=$(adb shell am instrument -w -e class com.lumio.gallery.MenuSettingsTest com.lumio.gallery.test/androidx.test.runner.AndroidJUnitRunner)
+  report=$(adb shell am instrument -w -e class "$1" com.lumio.gallery.test/androidx.test.runner.AndroidJUnitRunner)
   printf '%s\n' "$report"
   grep -Eq 'OK \([0-9]+ tests?\)' <<<"$report"
 }
@@ -11,7 +11,7 @@ run_settings_tests() {
 if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 30 ]]; then
   adb install -g debug/app-debug.apk
   adb install debug/app-debug-androidTest.apk
-  run_settings_tests
+  run_tests com.lumio.gallery.MenuSettingsTest
   exit
 fi
 
@@ -74,8 +74,8 @@ open_settings() {
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
 baseline=$(adb shell dumpsys package com.lumio.gallery)
-grep -F 'versionName=0.7.4' <<<"$baseline"
-grep -F 'versionCode=21 ' <<<"$baseline"
+grep -F 'versionName=0.7.5' <<<"$baseline"
+grep -F 'versionCode=22 ' <<<"$baseline"
 open_settings
 test "$(read_setting 'Start videos muted' checked)" = true
 tap_setting 'Start videos muted'
@@ -91,8 +91,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   upgraded=$(adb shell dumpsys package com.lumio.gallery)
-  grep -F 'versionName=0.7.5' <<<"$upgraded"
-  grep -F 'versionCode=22 ' <<<"$upgraded"
+  grep -F 'versionName=0.7.6.2' <<<"$upgraded"
+  grep -F 'versionCode=23 ' <<<"$upgraded"
   test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery
@@ -103,7 +103,7 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   open_settings
   test "$(read_setting 'Start videos muted' checked)" = false
   echo 'In-place ARM64 upgrade retained app data and the saved video preference'
-  read_setting 'Dynamic Color' >/dev/null
+  read_setting 'Blue' >/dev/null
   tap_setting 'Theme Color'
   tap_setting 'Purple'
   read_setting 'Start videos muted' checked >/dev/null
@@ -112,7 +112,7 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   open_settings
   read_setting 'Purple' >/dev/null
-  echo 'Legacy dynamic palette was retained and a new color persisted after process restart'
+  echo 'Selected theme color persisted after process restart'
   adb shell input keyevent 4
 
   # Import a fresh image after the upgrade so the signed R8 APK must run JNI inference.
@@ -159,4 +159,4 @@ adb install -g debug/app-debug.apk
 adb install debug/app-debug-androidTest.apk
 
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
-run_settings_tests
+run_tests com.lumio.gallery.MenuSettingsTest,com.lumio.gallery.PhotoEditorToolsTest,com.lumio.gallery.ViewportAndHeaderTest,com.lumio.gallery.CollageInsetsTest,com.lumio.gallery.CollageExportTest,com.lumio.gallery.PhotoTextAndActionsTest,com.lumio.gallery.MediaBatchRequestsTest

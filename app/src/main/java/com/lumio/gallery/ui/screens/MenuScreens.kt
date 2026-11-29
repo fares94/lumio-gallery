@@ -299,14 +299,25 @@ fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () 
 
 @Composable
 fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
     val trash by vm.trash.collectAsState()
     val expired by vm.expiredTrash.collectAsState()
     val days by vm.trashDays.collectAsState()
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var confirmDelete by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var requestInProgress by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        requestInProgress = false
         vm.refresh()
         if (it.resultCode == android.app.Activity.RESULT_OK) selected = emptySet()
+    }
+    fun launchRequest(sender: () -> android.content.IntentSender) {
+        if (requestInProgress) return
+        requestInProgress = true
+        runCatching { launcher.launch(IntentSenderRequest.Builder(sender()).build()) }.onFailure {
+            requestInProgress = false
+            android.widget.Toast.makeText(context, "Could not open the Android media request", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
     val target: List<MediaItem> = if (selected.isEmpty()) trash else trash.filter { it.id in selected }
     val suffix = if (selected.isEmpty()) "all" else "${selected.size}"
@@ -315,7 +326,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(title = "Recycle bin", subtitle = "${trash.size} items · 15 days", onBack = onBack)
-            if(expired.isNotEmpty())TextButton(onClick={confirmDelete=expired}){Text("Review expired items")}
+            if(expired.isNotEmpty())TextButton(enabled = !requestInProgress, onClick={confirmDelete=expired}){Text("Review expired items")}
             if (trash.isEmpty()) {
                 EmptyState("Recycle bin is empty")
             } else {
@@ -336,13 +347,13 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                 shadowElevation = 8.dp
             ) {
                 Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = {
-                        launcher.launch(IntentSenderRequest.Builder(vm.restoreIntent(target)).build())
+                    FilledTonalButton(enabled = !requestInProgress, onClick = {
+                        launchRequest { vm.restoreIntent(target) }
                     }) {
                         Icon(Icons.Outlined.RestoreFromTrash, null)
                         Text("  Restore $suffix")
                     }
-                    Button(onClick = {
+                    Button(enabled = !requestInProgress, onClick = {
                         confirmDelete = target
                     }) {
                         Icon(Icons.Outlined.DeleteForever, null)
@@ -357,9 +368,9 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
         permanent = true,
         onCancel = { confirmDelete = emptyList() },
         onDelete = {
-            val request = vm.deleteForeverIntent(confirmDelete)
+            val batch = confirmDelete
             confirmDelete = emptyList()
-            launcher.launch(IntentSenderRequest.Builder(request).build())
+            launchRequest { vm.deleteForeverIntent(batch) }
         }
     )
 }

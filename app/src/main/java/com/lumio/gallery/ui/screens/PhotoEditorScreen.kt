@@ -47,6 +47,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -72,6 +74,7 @@ import kotlin.math.roundToInt
 @Composable
 fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit, onSlideshow: (List<MediaItem>, Long?) -> Unit) {
     val ctx = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val prefs = remember(ctx) { Prefs(ctx) }
     val scope = rememberCoroutineScope()
     var edit by remember { mutableStateOf(PhotoEdit()) }
@@ -271,6 +274,8 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                 Box(Modifier.fillMaxSize().absolutePadding(left = textRail), contentAlignment = Alignment.Center) {
                     val gesture = if (zoomEnabled) Modifier.paintOrZoom(tab,
                         canPaint = tab == "Draw" || (brushMode && brushStrength > 0),
+                        smartInk = tab == "Draw" && !erasing,
+                        onShape = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                         current = { viewport }, onViewport = { viewport = it },
                         onDraft = { active = it }, onStroke = { inputStroke(it) }
                     ) else Modifier
