@@ -9,6 +9,14 @@
     <string name="collage_layout_grid_2">2-column grid</string>
     <string name="collage_layout_grid_3">3-column grid</string>
     <string name="collage_layout_grid_4">4-column grid</string>
+    <string name="collage_layout_stack_2">Top and bottom</string>
+    <string name="collage_layout_cols_3">Adjustable columns</string>
+    <string name="collage_layout_rows_3">Adjustable rows</string>
+    <string name="collage_layout_large_left">Large on left</string>
+    <string name="collage_layout_large_top">Large on top</string>
+    <string name="collage_layout_grid_2x2">Adjustable 2×2</string>
+    <string name="collage_shuffle">Shuffle</string>
+    <string name="collage_reset_layout">Reset layout</string>
     <string name="app_name">Lumio Gallery</string>
     <string name="menu_favourites">Favourites</string>
     <string name="menu_private_album">Private album</string>

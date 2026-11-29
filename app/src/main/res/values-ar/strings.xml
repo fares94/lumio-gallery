@@ -9,6 +9,14 @@
     <string name="collage_layout_grid_2">شبكة بعمودين</string>
     <string name="collage_layout_grid_3">شبكة بثلاثة أعمدة</string>
     <string name="collage_layout_grid_4">شبكة بأربعة أعمدة</string>
+    <string name="collage_layout_stack_2">أعلى وأسفل</string>
+    <string name="collage_layout_cols_3">أعمدة قابلة للتعديل</string>
+    <string name="collage_layout_rows_3">صفوف قابلة للتعديل</string>
+    <string name="collage_layout_large_left">كبيرة على اليسار</string>
+    <string name="collage_layout_large_top">كبيرة في الأعلى</string>
+    <string name="collage_layout_grid_2x2">شبكة ٢×٢ قابلة للتعديل</string>
+    <string name="collage_shuffle">ترتيب عشوائي</string>
+    <string name="collage_reset_layout">إعادة ضبط التخطيط</string>
     <string name="menu_favourites">المفضلة</string>
     <string name="menu_private_album">الألبوم الخاص</string>
     <string name="menu_recent">الأخيرة</string>

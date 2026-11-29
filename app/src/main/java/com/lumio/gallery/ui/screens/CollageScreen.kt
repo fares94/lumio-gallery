@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.BorderAll
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -42,9 +43,12 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,7 +111,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
         val added = picked.filter { uri -> draft.photos.none { it.uri == uri } }
             .distinct().take(MaxCollagePhotos - draft.photos.size).map { collagePhoto(nextId++, it) }
         if (added.isNotEmpty()) {
-            draft = draft.copy(photos = draft.photos + added, rowCuts = emptyMap())
+            draft = draft.withPhotos(draft.photos + added)
             selected = added.last().id
         }
     }
@@ -139,6 +143,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
     }
     val accent = MaterialTheme.colorScheme.primary.toArgb()
     val currentDraft by rememberUpdatedState(draft)
+    val haptics = LocalHapticFeedback.current
     fun updateRatio(value: CollageRatio, horizontal: Boolean) {
         ratio = value
         landscape = horizontal
@@ -150,10 +155,10 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
         if (swapping && prior != null && prior != id) {
             val first = draft.photos.first { it.id == prior }
             val second = draft.photos.first { it.id == id }
-            draft = draft.copy(photos = draft.photos.map { photo ->
+            draft = draft.reorder(draft.photos.map { photo ->
                 when (photo.id) {
-                    prior -> photo.copy(uri = second.uri, zoom = second.zoom, panX = second.panX, panY = second.panY)
-                    id -> photo.copy(uri = first.uri, zoom = first.zoom, panX = first.panX, panY = first.panY)
+                    prior -> second
+                    id -> first
                     else -> photo
                 }
             })
@@ -198,35 +203,42 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                             Canvas(
                                 Modifier.size(previewWidth, previewHeight)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .pointerInput(busy) {
+                                    .testTag("collage_preview")
+                                    .pointerInput(busy, haptics) {
                                         if (busy) return@pointerInput
+                                        var lastDividerTap: Triple<CollageLayout, CollageDivider, Long>? = null
                                         awaitEachGesture {
                                             val down = awaitFirstDown()
                                             val geometry = CollageGeometry(currentDraft, size.width.toFloat(), size.height.toFloat())
                                             if (size.width == 0 || size.height == 0) return@awaitEachGesture
                                             val x = down.position.x
                                             val y = down.position.y
-                                            val split = currentDraft.layout == CollageLayout.SPLIT
-                                            val handle = 18.dp.toPx()
-                                            val divider = split && geometry.columns == 2 &&
-                                                abs(x - geometry.dividerX()) <= handle && abs(y - geometry.verticalHandleY()) <= handle
-                                            val row = if (split && !divider && abs(x - geometry.width / 2) <= handle)
-                                                (1 until geometry.rows).minByOrNull { abs(y - geometry.dividerY(it)) }
-                                                    ?.takeIf { abs(y - geometry.dividerY(it)) <= handle } else null
+                                            val gripTolerance = if (geometry.draft.layout == CollageLayout.SPLIT) 18.dp else 12.dp
+                                            var divider = if (swapping) null else geometry.dividerAt(x, y, gripTolerance.toPx())
                                             val photoIndex = geometry.hit(x, y)
                                             val id = photoIndex?.let { geometry.draft.photos[it].id }
                                             var movement = Offset.Zero
                                             var moved = false
+                                            var snapped = false
                                             do {
                                                 val event = awaitPointerEvent()
+                                                if (divider != null && event.changes.count { it.pressed } > 1) {
+                                                    if (moved) return@awaitEachGesture
+                                                    divider = null
+                                                }
                                                 val pan = event.calculatePan()
                                                 val zoom = event.calculateZoom()
                                                 val rotation = event.calculateRotation()
                                                 movement += pan
                                                 val transforming = event.changes.count { it.pressed && it.previousPressed } > 1
+                                                val candidate = divider
+                                                if (!moved && candidate != null && movement.getDistance() > viewConfiguration.touchSlop &&
+                                                    (abs(movement.x) > abs(movement.y)) != candidate.vertical
+                                                ) divider = null
                                                 if (!moved && (movement.getDistance() > viewConfiguration.touchSlop || transforming)) {
                                                     moved = true
-                                                    if (id != null && row == null && !divider && !swapping) {
+                                                    lastDividerTap = null
+                                                    if (id != null && divider == null && !swapping) {
                                                         selected = id
                                                         if (currentDraft.layout == CollageLayout.FREEFORM && !crop) {
                                                             val photo = draft.photos.first { it.id == id }
@@ -236,16 +248,24 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                                 }
                                                 if (moved && !swapping) {
                                                     val current = draft
-                                                    val currentGeometry = CollageGeometry(current, geometry.width, geometry.height)
+                                                    val activeDivider = divider
                                                     when {
-                                                        row != null -> {
-                                                            val separation = minOf(.035f, .35f / currentGeometry.rows)
-                                                            val minimum = (currentGeometry.dividerY(row - 1) - currentGeometry.margin) / currentGeometry.contentHeight + separation
-                                                            val maximum = (currentGeometry.dividerY(row + 1) - currentGeometry.margin) / currentGeometry.contentHeight - separation
-                                                            val value = (currentGeometry.dividerY(row) - currentGeometry.margin + pan.y) / currentGeometry.contentHeight
-                                                            draft = current.copy(rowCuts = current.rowCuts + (row to value.coerceIn(minimum, maximum)))
+                                                        activeDivider != null -> {
+                                                            val vertical = activeDivider.vertical
+                                                            val span = geometry.span(vertical)
+                                                            val delta = if (vertical) movement.x else movement.y
+                                                            val raw = geometry.fraction(activeDivider) + delta / span
+                                                            val threshold = 8.dp.toPx() / span
+                                                            val value = snapCollageDivider(raw, activeDivider.equalPosition, threshold, snapped)
+                                                            val currentGeometry = CollageGeometry(current, geometry.width, geometry.height)
+                                                            draft = currentGeometry.moveDivider(activeDivider, value)
+                                                            val isSnapped = value == activeDivider.equalPosition &&
+                                                                CollageGeometry(draft, geometry.width, geometry.height).fraction(activeDivider) == value
+                                                            if (isSnapped && !snapped) {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                            snapped = isSnapped
                                                         }
-                                                        divider -> draft = current.copy(split = (current.split + pan.x / currentGeometry.contentWidth).coerceIn(.15f, .85f))
                                                         id != null -> {
                                                             val tile = geometry.tile(checkNotNull(photoIndex))
                                                             val freeform = current.layout == CollageLayout.FREEFORM && !crop
@@ -266,7 +286,23 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                                     event.changes.forEach { it.consume() }
                                                 }
                                             } while (event.changes.any { it.pressed })
-                                            if (!moved && id != null) doSelect(id)
+                                            val tappedDivider = divider
+                                            if (!moved && tappedDivider != null) {
+                                                val layout = geometry.draft.layout
+                                                val previous = lastDividerTap
+                                                val interval = down.uptimeMillis - (previous?.third ?: 0L)
+                                                if (previous != null && previous.first == layout && previous.second == tappedDivider &&
+                                                    interval in viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis
+                                                ) {
+                                                    draft = geometry.moveDivider(tappedDivider, tappedDivider.equalPosition)
+                                                    lastDividerTap = null
+                                                } else {
+                                                    lastDividerTap = Triple(layout, tappedDivider, down.uptimeMillis)
+                                                }
+                                            } else if (!moved) {
+                                                lastDividerTap = null
+                                                if (id != null) doSelect(id)
+                                            }
                                         }
                                     }
                             ) {
@@ -283,7 +319,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { replace.launch(imageRequest) }, enabled = !busy) { Text("Replace") }
                             TextButton(onClick = {
-                                draft = draft.copy(photos = draft.photos.filterNot { it.id == selected }, rowCuts = emptyMap())
+                                draft = draft.withPhotos(draft.photos.filterNot { it.id == selected })
                                 selected = draft.photos.firstOrNull()?.id
                                 swapping = false
                             }, enabled = !busy) { Text("Remove") }
@@ -301,11 +337,29 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                     if (panel != null) {
                         Column(Modifier.fillMaxWidth().heightIn(max = panelHeight).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                             when (panel) {
-                                CollagePanel.LAYOUT -> CollageChoices {
-                                    CollageLayout.entries.forEach { template ->
-                                        CollageLayoutCard(template, draft, enabled = !busy) {
-                                            draft = draft.copy(layout = template, rowCuts = emptyMap())
-                                            crop = false
+                                CollagePanel.LAYOUT -> {
+                                    CollageChoices {
+                                        CollageLayout.entries.filter { it.fits(draft.photos.size) }.forEach { template ->
+                                            CollageLayoutCard(template, draft, enabled = !busy) {
+                                                draft = draft.copy(layout = template, rowCuts = emptyMap(), columnCuts = emptyMap())
+                                                crop = false
+                                            }
+                                        }
+                                    }
+                                    CollageChoices {
+                                        TextButton(onClick = {
+                                            draft = draft.shufflePhotos()
+                                            swapping = false
+                                        }, enabled = !busy && draft.photos.size > 1) {
+                                            Icon(Icons.Outlined.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(R.string.collage_shuffle))
+                                        }
+                                        TextButton(onClick = {
+                                            draft = draft.resetLayout()
+                                            swapping = false
+                                        }, enabled = !busy && draft.photos.isNotEmpty()) {
+                                            Text(stringResource(R.string.collage_reset_layout))
                                         }
                                     }
                                 }
@@ -449,12 +503,16 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
 private fun CollageLayoutCard(template: CollageLayout, draft: CollageDraft, enabled: Boolean, onClick: () -> Unit) {
     val selected = draft.layout == template
     val colors = MaterialTheme.colorScheme
-    val diagram = remember(template, draft.photos, draft.split, draft.rowCuts, selected) {
+    val rows = draft.rowCuts.takeIf { selected }.orEmpty()
+    val columns = draft.columnCuts.takeIf { selected }.orEmpty()
+    val split = if (template == CollageLayout.SPLIT) draft.split else .5f
+    val diagram = remember(template, draft.photos, split, rows, columns) {
         CollageDraft(
             photos = draft.photos.ifEmpty { List(8) { collagePhoto(it, Uri.EMPTY) } },
             layout = template,
-            split = draft.split,
-            rowCuts = if (selected) draft.rowCuts else emptyMap(),
+            split = split,
+            rowCuts = rows,
+            columnCuts = columns,
             spacing = 0f,
             margin = 0f
         )
@@ -492,9 +550,11 @@ private fun CollageLayoutCard(template: CollageLayout, draft: CollageDraft, enab
                 if (template == CollageLayout.FREEFORM) {
                     drawRect(ink, Offset(inset, inset), Size(diagramSize, diagramSize), style = stroke)
                 }
-                if (template == CollageLayout.SPLIT && geometry.columns == 2) {
-                    val handle = Offset(inset + geometry.dividerX(), inset + geometry.verticalHandleY())
-                    drawCircle(ink, 2.dp.toPx(), handle)
+                geometry.dividers().forEach { divider ->
+                    val axis = inset + geometry.position(divider)
+                    val cross = inset + geometry.along(divider, divider.grip)
+                    val handle = if (divider.vertical) Offset(axis, cross) else Offset(cross, axis)
+                    drawCircle(ink, 1.5.dp.toPx(), handle)
                 }
             }
             Text(

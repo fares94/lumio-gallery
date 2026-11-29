@@ -16,18 +16,27 @@ import com.lumio.gallery.data.savePhotoCopy
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal enum class CollageLayout(val labelRes: Int, val columns: Int) {
+internal enum class CollageLayout(val labelRes: Int, val columns: Int, val photoCount: Int? = null) {
     SPLIT(R.string.collage_layout_split, 2),
+    STACK_2(R.string.collage_layout_stack_2, 1, 2),
+    COLS_3(R.string.collage_layout_cols_3, 3, 3),
+    ROWS_3(R.string.collage_layout_rows_3, 1, 3),
+    LARGE_LEFT(R.string.collage_layout_large_left, 2, 3),
+    LARGE_TOP(R.string.collage_layout_large_top, 2, 3),
+    GRID_2X2(R.string.collage_layout_grid_2x2, 2, 4),
     FREEFORM(R.string.collage_layout_freeform, 1),
     ROWS(R.string.collage_layout_rows, 1),
     GRID_2(R.string.collage_layout_grid_2, 2),
     GRID_3(R.string.collage_layout_grid_3, 3),
-    GRID_4(R.string.collage_layout_grid_4, 4)
+    GRID_4(R.string.collage_layout_grid_4, 4);
+
+    fun fits(count: Int) = photoCount == null || photoCount == count
 }
 
 internal enum class CollageBackground { SOLID, IMAGE, BLUR, NONE }
@@ -41,7 +50,8 @@ internal data class CollagePhoto(
     val angle: Float = 0f,
     val zoom: Float = 1f,
     val panX: Float = 0f,
-    val panY: Float = 0f
+    val panY: Float = 0f,
+    val sourceOrder: Int = id
 )
 
 internal data class CollageDraft(
@@ -49,6 +59,7 @@ internal data class CollageDraft(
     val layout: CollageLayout = CollageLayout.GRID_2,
     val split: Float = .5f,
     val rowCuts: Map<Int, Float> = emptyMap(),
+    val columnCuts: Map<Int, Float> = emptyMap(),
     val ratio: Float = 1f,
     val background: CollageBackground = CollageBackground.SOLID,
     val backgroundUri: Uri? = null,
@@ -65,11 +76,53 @@ internal data class CollageDraft(
             CollageBackground.BLUR -> backgroundUri ?: photos.firstOrNull()?.uri
             else -> null
         }
+
+    fun withPhotos(photos: List<CollagePhoto>) = copy(
+        photos = photos, layout = layout.takeIf { it.fits(photos.size) } ?: CollageLayout.SPLIT,
+        rowCuts = emptyMap(), columnCuts = emptyMap()
+    )
+
+    fun reorder(sources: List<CollagePhoto>) = copy(photos = photos.zip(sources) { slot, source ->
+        slot.copy(uri = source.uri, zoom = source.zoom, panX = source.panX, panY = source.panY, sourceOrder = source.sourceOrder)
+    })
+
+    fun shufflePhotos(): CollageDraft {
+        if (photos.size < 2) return this
+        val shuffled = photos.shuffled()
+        val order = if (shuffled == photos) photos.drop(1) + photos.first() else shuffled
+        return preserveBackground(reorder(order))
+    }
+
+    fun resetLayout() = preserveBackground(
+        copy(photos = photos.sortedBy { it.id }, split = .5f, rowCuts = emptyMap(), columnCuts = emptyMap())
+            .reorder(photos.sortedBy { it.sourceOrder })
+    )
+
+    private fun preserveBackground(updated: CollageDraft): CollageDraft =
+        if (background == CollageBackground.BLUR && updated.backgroundSource != backgroundSource)
+            updated.copy(backgroundUri = backgroundSource)
+        else updated
 }
 
 internal fun collagePhoto(id: Int, uri: Uri) = CollagePhoto(
     id, uri, x = .30f + (id % 3) * .20f, y = .28f + ((id / 3) % 3) * .22f
 )
+
+internal data class CollageDivider(
+    val vertical: Boolean,
+    val index: Int,
+    val sections: Int,
+    val start: Float = 0f,
+    val end: Float = 1f,
+    val grip: Float = (start + end) / 2f
+) {
+    val equalPosition get() = index.toFloat() / sections
+}
+
+internal fun snapCollageDivider(raw: Float, equal: Float, threshold: Float, snapped: Boolean): Float {
+    val radius = if (snapped) threshold * 1.5f else threshold
+    return if (abs(raw - equal) <= radius) equal else raw
+}
 
 internal class CollageGeometry(val draft: CollageDraft, val width: Float, val height: Float) {
     val unit = minOf(width, height)
@@ -80,8 +133,72 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
     val contentHeight = height - 2 * margin
 
     fun dividerX() = margin + contentWidth * draft.split
-    fun verticalHandleY() = (dividerY(0) + dividerY(1)) / 2
-    fun dividerY(row: Int) = margin + contentHeight * (draft.rowCuts[row] ?: row.toFloat() / rows)
+    private fun dividerY(row: Int) = margin + contentHeight * cut(false, row, rows)
+
+    private fun cut(vertical: Boolean, index: Int, sections: Int): Float {
+        if (index == 0 || index == sections) return index.toFloat() / sections
+        if (vertical && draft.layout == CollageLayout.SPLIT) return draft.split
+        val cuts = if (vertical) draft.columnCuts else draft.rowCuts
+        return cuts[index] ?: index.toFloat() / sections
+    }
+
+    fun fraction(divider: CollageDivider) = cut(divider.vertical, divider.index, divider.sections)
+    fun span(vertical: Boolean) = if (vertical) contentWidth else contentHeight
+    fun along(divider: CollageDivider, crossFraction: Float) = margin + span(!divider.vertical) * crossFraction
+    fun position(divider: CollageDivider) = margin + span(divider.vertical) * fraction(divider)
+
+    fun dividers(): List<CollageDivider> = when (draft.layout) {
+        CollageLayout.SPLIT -> buildList {
+            if (columns == 2) add(CollageDivider(true, 1, 2, end = cut(false, 1, rows)))
+            for (row in 1 until rows) add(CollageDivider(false, row, rows))
+        }
+        CollageLayout.STACK_2 -> listOf(CollageDivider(false, 1, 2))
+        CollageLayout.COLS_3 -> (1..2).map { CollageDivider(true, it, 3) }
+        CollageLayout.ROWS_3 -> (1..2).map { CollageDivider(false, it, 3) }
+        CollageLayout.LARGE_LEFT -> listOf(
+            CollageDivider(true, 1, 2),
+            CollageDivider(false, 1, 2, start = cut(true, 1, 2))
+        )
+        CollageLayout.LARGE_TOP -> listOf(
+            CollageDivider(false, 1, 2),
+            CollageDivider(true, 1, 2, start = cut(false, 1, 2))
+        )
+        CollageLayout.GRID_2X2 -> listOf(
+            CollageDivider(true, 1, 2, grip = cut(false, 1, 2) / 2),
+            CollageDivider(false, 1, 2, grip = cut(true, 1, 2) / 2)
+        )
+        else -> emptyList()
+    }
+
+    fun dividerAt(x: Float, y: Float, tolerance: Float): CollageDivider? =
+        dividers().mapNotNull { divider ->
+            val axis = if (divider.vertical) x else y
+            val cross = if (divider.vertical) y else x
+            val distance = abs(axis - position(divider))
+            val gripDistance = abs(cross - along(divider, divider.grip))
+            val inRange = if (draft.layout == CollageLayout.SPLIT) gripDistance <= tolerance
+                else cross in along(divider, divider.start)..along(divider, divider.end)
+            if (inRange && distance <= tolerance) divider to (distance + gripDistance * .01f) else null
+        }.minByOrNull { it.second }?.first
+
+    fun moveDivider(divider: CollageDivider, requested: Float): CollageDraft {
+        val (vertical, index, sections) = divider
+        val legacy = draft.layout == CollageLayout.SPLIT
+        val minCell = if (legacy && !vertical) minOf(.035f, .35f / rows) else .15f
+        var minimum = cut(vertical, index - 1, sections) + minCell
+        var maximum = cut(vertical, index + 1, sections) - minCell
+        if (sections > 2) {
+            // Keep each equal-position target reachable without moving a neighboring divider.
+            minimum = maxOf(minimum, (index - 1f) / sections + minCell)
+            maximum = minOf(maximum, (index + 1f) / sections - minCell)
+        }
+        val value = requested.coerceIn(minimum, maximum)
+        if (value == fraction(divider)) return draft
+        if (legacy && vertical) return draft.copy(split = value)
+        val cuts = if (vertical) draft.columnCuts else draft.rowCuts
+        val updated = if (value == divider.equalPosition) cuts - index else cuts + (index to value)
+        return if (vertical) draft.copy(columnCuts = updated) else draft.copy(rowCuts = updated)
+    }
 
     fun tile(index: Int): RectF {
         val photo = draft.photos[index]
@@ -89,6 +206,13 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
             val half = unit * .22f * photo.size
             return RectF(photo.x * width - half, photo.y * height - half, photo.x * width + half, photo.y * height + half)
         }
+        val rect = if (draft.layout.photoCount != null) adjustableTile(index) else existingTile(index)
+        val gap = minOf(draft.spacing * unit / 2, rect.width() / 3, rect.height() / 3)
+        rect.inset(gap, gap)
+        return rect
+    }
+
+    private fun existingTile(index: Int): RectF {
         val row = index / columns
         val col = index % columns
         val perRow = minOf(columns, draft.photos.size - row * columns)
@@ -97,10 +221,23 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
         val right = if (split && col == 0 && perRow == 2) dividerX() else margin + contentWidth * (col + 1) / perRow
         val top = if (split) dividerY(row) else margin + contentHeight * row / rows
         val bottom = if (split) dividerY(row + 1) else margin + contentHeight * (row + 1) / rows
-        val rect = RectF(left, top, right, bottom)
-        val gap = minOf(draft.spacing * unit / 2, rect.width() / 3, rect.height() / 3)
-        rect.inset(gap, gap)
-        return rect
+        return RectF(left, top, right, bottom)
+    }
+
+    private fun adjustableTile(index: Int): RectF {
+        fun x(col: Int) = margin + contentWidth * cut(true, col, columns)
+        fun y(row: Int) = margin + contentHeight * cut(false, row, rows)
+        if (draft.layout == CollageLayout.LARGE_LEFT) {
+            return if (index == 0) RectF(x(0), y(0), x(1), y(2))
+                else RectF(x(1), y(index - 1), x(2), y(index))
+        }
+        if (draft.layout == CollageLayout.LARGE_TOP) {
+            return if (index == 0) RectF(x(0), y(0), x(2), y(1))
+                else RectF(x(index - 1), y(1), x(index), y(2))
+        }
+        val row = index / columns
+        val col = index % columns
+        return RectF(x(col), y(row), x(col + 1), y(row + 1))
     }
 
     fun hit(x: Float, y: Float): Int? = draft.photos.indices.reversed().firstOrNull { index ->
@@ -176,12 +313,14 @@ internal fun drawCollage(
         }
         canvas.restore()
     }
-    if (selected != null && draft.layout == CollageLayout.SPLIT) {
+    if (selected != null) {
         paint.color = accent
         val handle = geometry.unit / 72
-        if (geometry.columns == 2) canvas.drawCircle(geometry.dividerX(), geometry.verticalHandleY(), handle, paint)
-        for (row in 1 until geometry.rows) {
-            canvas.drawCircle(geometry.width / 2, geometry.dividerY(row), handle, paint)
+        for (divider in geometry.dividers()) {
+            val axis = geometry.position(divider)
+            val cross = geometry.along(divider, divider.grip)
+            if (divider.vertical) canvas.drawCircle(axis, cross, handle, paint)
+            else canvas.drawCircle(cross, axis, handle, paint)
         }
     }
     canvas.restore()

@@ -1,6 +1,8 @@
 package com.lumio.gallery
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.net.Uri
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -15,12 +17,20 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,16 +38,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.lumio.gallery.ui.screens.CollageScreen
 import com.lumio.gallery.ui.screens.CollageLayout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 class CollageInsetsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -52,9 +67,74 @@ class CollageInsetsTest {
             }
         }
         compose.onNodeWithText("Layout").performClick()
-        CollageLayout.entries.forEach { layout ->
+        CollageLayout.entries.filter { it.fits(0) }.forEach { layout ->
             val card = compose.onNodeWithText(compose.activity.getString(layout.labelRes))
             card.performScrollTo().performClick().assertIsSelected()
+        }
+    }
+
+    @Test fun dividersDragSnapAndResetWithoutChangingTheOtherAxis() {
+        val activity = compose.activity
+        val colors = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE, android.graphics.Color.YELLOW)
+        val fixtures = colors.map { color ->
+            File.createTempFile("collage-", ".png", activity.cacheDir).also { file ->
+                val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(color)
+                    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }
+        val ticks = AtomicInteger()
+        val haptics = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                if (hapticFeedbackType == HapticFeedbackType.TextHandleMove) ticks.incrementAndGet()
+            }
+        }
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                    MaterialTheme { CollageScreen(fixtures.map { Uri.fromFile(it) }, onClose = {}, onSaved = {}) }
+                }
+            }
+            compose.onNodeWithText("Layout").performClick()
+            compose.onNodeWithText("Adjustable 2×2").performScrollTo().performClick().assertIsSelected()
+            val preview = compose.onNodeWithTag("collage_preview")
+            fun colorAt(x: Float, y: Float): Int {
+                val image = preview.captureToImage().toPixelMap()
+                return image[(x * image.width).toInt(), (y * image.height).toInt()].toArgb()
+            }
+            compose.waitUntil(5_000) { colorAt(.25f, .25f) == colors[0] }
+            fun drag(vertical: Boolean, from: Float, to: Float) {
+                preview.performTouchInput {
+                    fun point(axis: Float) = if (vertical) Offset(width * axis, height * .25f)
+                        else Offset(width * .25f, height * axis)
+                    swipe(point(from), point(to))
+                }
+            }
+            for (vertical in listOf(true, false)) {
+                fun shiftedCellColor() = if (vertical) colorAt(.60f, .25f) else colorAt(.25f, .60f)
+                val default = if (vertical) colors[1] else colors[2]
+                assertEquals(default, shiftedCellColor())
+                drag(vertical, .50f, .70f)
+                assertEquals(colors[0], shiftedCellColor())
+                val beforeSnap = ticks.get()
+                drag(vertical, .70f, .51f)
+                assertEquals(beforeSnap + 1, ticks.get())
+                assertEquals(default, shiftedCellColor())
+                drag(vertical, .50f, .70f)
+                assertEquals(colors[0], shiftedCellColor())
+                preview.performTouchInput {
+                    val grip = if (vertical) Offset(width * .70f, height * .25f)
+                        else Offset(width * .25f, height * .70f)
+                    doubleClick(grip)
+                }
+                assertEquals(default, shiftedCellColor())
+            }
+        } finally {
+            fixtures.forEach { it.delete() }
         }
     }
 
