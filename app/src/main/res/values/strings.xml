@@ -1,4 +1,10 @@
 <resources>
+    <string name="photo_original_preview">Original photo</string>
+    <string name="photo_reset_adjustments">Reset adjustments</string>
+    <string name="photo_straighten">Straighten</string>
+    <string name="photo_straighten_angle">Straighten %1$d°</string>
+    <string name="photo_straighten_reset">Reset angle</string>
+    <string name="photo_brush_width">Width</string>
     <string name="collage_tool_layout">Layout</string>
     <string name="collage_tool_background">Background</string>
     <string name="collage_tool_border">Border</string>

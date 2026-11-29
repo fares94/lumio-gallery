@@ -13,11 +13,16 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.AlignmentSpan
 import kotlin.math.ceil
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import java.io.OutputStream
 import kotlin.math.roundToInt
 
 data class InkStroke(val points: List<Pair<Float, Float>>, val color: Int, val width: Float, val erase: Boolean = false)
-data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val textOverlays: List<PhotoTextOverlay> = emptyList(), val blur: PhotoBlur = PhotoBlur())
+data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val textOverlays: List<PhotoTextOverlay> = emptyList(), val blur: PhotoBlur = PhotoBlur(), val straighten: Float = 0f)
+
+internal fun PhotoEdit.resetAdjustments() = copy(brightness = 0f, contrast = 1f, saturation = 1f)
 
 data class PhotoTextOverlay(val id: Long, val text: String = "", val placement: PhotoTextPlacement = PhotoTextPlacement())
 
@@ -135,7 +140,20 @@ private class PhotoBitmapTransform(source: Bitmap, edit: PhotoEdit) {
     }
 
     init {
-        matrix.postTranslate(-bounds.left - x, -bounds.top - y)
+        matrix.postTranslate(-bounds.left, -bounds.top)
+        if (edit.straighten != 0f) {
+            val angle = Math.toRadians(edit.straighten.toDouble())
+            val cosine = cos(angle)
+            val sine = abs(sin(angle))
+            // Inverse-rotate the output corners to find the zoom that keeps them inside the source.
+            val aspect = fullWidth.toDouble() / fullHeight
+            val zoom = (cosine + sine * maxOf(aspect, 1.0 / aspect)).toFloat()
+            val centerX = fullWidth / 2f
+            val centerY = fullHeight / 2f
+            matrix.postRotate(edit.straighten, centerX, centerY)
+            matrix.postScale(zoom, zoom, centerX, centerY)
+        }
+        matrix.postTranslate(-x.toFloat(), -y.toFloat())
         matrix.postScale(width.toFloat() / cropWidth, height.toFloat() / cropHeight)
     }
 
@@ -200,7 +218,8 @@ internal fun PhotoEdit.rotateClockwise(): PhotoEdit = transformGeometry(
     rotateText = true
 ) { x, y -> 1f - y to x }
 
-internal fun PhotoEdit.flipHorizontally(): PhotoEdit = transformGeometry(rotation, !mirror, false) { x, y -> 1f - x to y }
+internal fun PhotoEdit.flipHorizontally(): PhotoEdit =
+    transformGeometry(rotation, !mirror, false) { x, y -> 1f - x to y }.copy(straighten = if (straighten == 0f) 0f else -straighten)
 
 private fun PhotoEdit.transformGeometry(
     rotation: Int, mirror: Boolean, rotateText: Boolean,

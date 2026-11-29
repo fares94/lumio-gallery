@@ -8,9 +8,36 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+
+internal fun Modifier.peekOriginal(onPeek: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        var cancelled = false
+        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            do {
+                val event = awaitPointerEvent()
+                val change = event.changes.singleOrNull()
+                cancelled = change == null || !change.pressed || change.isConsumed ||
+                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+            } while (!cancelled)
+        }
+        if (!cancelled) {
+            onPeek(true)
+            try {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            } finally {
+                onPeek(false)
+            }
+        }
+    }
+}
 
 internal fun limitZoomOffset(offset: Offset, scale: Float, size: IntSize): Offset {
     if (scale <= 1f) return Offset.Zero
@@ -43,7 +70,7 @@ internal fun Modifier.paintOrZoom(
     awaitEachGesture {
         val first = awaitFirstDown()
         if (size.width <= 0 || size.height <= 0) return@awaitEachGesture
-        first.consume()
+        if (canPaint) first.consume()
         val points = mutableListOf<Pair<Float, Float>>()
         fun add(point: Offset) {
             val mapped = current().imagePoint(point, size)
@@ -78,7 +105,7 @@ internal fun Modifier.paintOrZoom(
                     add(change.position)
                     if (pressed == 0) onStroke(points.toList()) else onDraft(points.toList())
                 }
-                event.changes.forEach { it.consume() }
+                if (canPaint || multiTouch) event.changes.forEach { it.consume() }
             } while (pressed != 0)
         } finally {
             onDraft(emptyList())

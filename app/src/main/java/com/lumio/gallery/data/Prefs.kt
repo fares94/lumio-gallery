@@ -13,6 +13,14 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("video_start_muted", true)
         set(value) { sp.edit().putBoolean("video_start_muted", value).apply() }
 
+    var photoBrushColor: Int
+        get() = sp.getInt("photo_brush_color", android.graphics.Color.RED)
+        set(value) { sp.edit().putInt("photo_brush_color", value).apply() }
+
+    var photoBrushSize: Float
+        get() = sp.getFloat("photo_brush_size", .018f).coerceIn(.005f, .12f)
+        set(value) { sp.edit().putFloat("photo_brush_size", value).apply() }
+
     fun columns(key: String, def: Int): Int = sp.getInt("cols_$key", def)
     fun setColumns(key: String, value: Int) = sp.edit().putInt("cols_$key", value).apply()
 

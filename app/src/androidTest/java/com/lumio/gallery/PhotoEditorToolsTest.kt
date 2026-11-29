@@ -9,8 +9,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -27,6 +30,126 @@ import org.junit.Test
 
 class PhotoEditorToolsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun straightenHasNoEmptyCornersAndUsesTheExportTransform() {
+        val bitmap = Bitmap.createBitmap(120, 64, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.RED)
+        for (x in 60 until bitmap.width) for (y in 0 until bitmap.height) bitmap.setPixel(x, y, Color.BLUE)
+        try {
+            for (angle in listOf(-45f, 45f)) {
+                val edited = PhotoEdit(straighten = angle).rotateClockwise().flipHorizontally()
+                val cropped = edited.copy(left = .15f, right = .8f, top = .12f, bottom = .9f)
+                for (edit in listOf(edited, cropped)) {
+                    val preview = renderPhotoBase(bitmap, edit)
+                    val exported = renderPhoto(bitmap, edit)
+                    try {
+                        assertTrue(preview.sameAs(exported))
+                        for (x in listOf(0, exported.width - 1)) for (y in listOf(0, exported.height - 1)) {
+                            assertEquals(255, Color.alpha(exported.getPixel(x, y)))
+                        }
+                        val untilted = renderPhoto(bitmap, edit.copy(straighten = 0f))
+                        try {
+                            assertEquals(untilted.width, exported.width)
+                            assertEquals(untilted.height, exported.height)
+                            assertFalse(untilted.sameAs(exported))
+                        } finally { untilted.recycle() }
+                    } finally {
+                        preview.recycle()
+                        exported.recycle()
+                    }
+                }
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun resetAdjustmentsPreservesOtherEdits() {
+        val geometry = PhotoEdit(
+            rotation = 90, mirror = true, left = .12f, top = .15f, right = .8f, bottom = .9f, scale = 50,
+            strokes = listOf(InkStroke(listOf(.3f to .7f), Color.GREEN, .04f)),
+            textOverlays = listOf(PhotoTextOverlay(1, "Caption")),
+            blur = PhotoBlur(40, listOf(PhotoBlurStroke(listOf(.4f to .6f), 70, .2f))),
+            straighten = -20f
+        )
+        assertEquals(geometry, geometry.copy(brightness = 55f, contrast = 1.3f, saturation = .3f).resetAdjustments())
+    }
+
+    @Test fun originalHoldStraightenUndoAndBrushPreferencesInEditor() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = Prefs(ctx)
+        val savedColor = prefs.photoBrushColor
+        val savedSize = prefs.photoBrushSize
+        val original = mutableStateOf(true)
+        val uri = writeMedia(ctx, "photo-editor-074-test.png", "image/png", "Pictures/Lumio") {
+            val bitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.RED)
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            } finally { bitmap.recycle() }
+        }
+        try {
+            val item = MediaItem(809, uri, "photo-editor-074-test.png", 1, false, "image/png", 1, "Lumio", 0, 1, 120, 60, 1)
+            compose.setContent {
+                MaterialTheme {
+                    val vm: GalleryViewModel = viewModel()
+                    if (original.value) PhotoEditorScreen(vm, item, {}, {}, { _, _ -> })
+                }
+            }
+            val preview = compose.onNodeWithContentDescription("Photo preview")
+            val before = compose.onNodeWithContentDescription("Original photo")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Photo preview").fetchSemanticsNodes().isNotEmpty() }
+            fun holdPhoto() {
+                preview.performTouchInput { down(center) }
+                compose.mainClock.advanceTimeBy(700)
+            }
+            fun releasePhoto() { preview.performTouchInput { up() } }
+            fun chooseTool(index: Int, label: String) {
+                compose.onNodeWithContentDescription("Editing tools").performScrollToIndex(index)
+                compose.onNodeWithText(label).performClick()
+            }
+            val angle = compose.onNodeWithContentDescription("Straighten").performScrollTo()
+            angle.performSemanticsAction(SemanticsActions.SetProgress) { it(45f) }
+            compose.onNodeWithText("Straighten 45°").assertExists()
+            holdPhoto()
+            before.assertIsDisplayed()
+            releasePhoto()
+            before.assertDoesNotExist()
+            compose.onNodeWithText("Undo").performClick()
+            compose.onNodeWithText("Straighten 0°").assertExists()
+            compose.onNodeWithText("Redo").performClick()
+            compose.onNodeWithText("Straighten 45°").assertExists()
+            compose.onNodeWithText("Reset angle").performScrollTo().performClick()
+            compose.onNodeWithText("Straighten 0°").assertExists()
+            chooseTool(3, "Adjust")
+            holdPhoto()
+            before.assertIsDisplayed()
+            releasePhoto()
+            before.assertDoesNotExist()
+            chooseTool(4, "Draw")
+            compose.onNodeWithTag("brush-color-${Color.BLUE}").performClick()
+            val width = compose.onNodeWithContentDescription("Width").performScrollTo()
+            width.performSemanticsAction(SemanticsActions.SetProgress) { it(.10f) }
+            holdPhoto()
+            before.assertDoesNotExist()
+            releasePhoto()
+            assertEquals(Color.BLUE, Prefs(ctx).photoBrushColor)
+            assertEquals(.10f, Prefs(ctx).photoBrushSize, .001f)
+            compose.runOnIdle { original.value = false }
+            preview.assertDoesNotExist()
+            compose.runOnIdle { original.value = true }
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Photo preview").fetchSemanticsNodes().isNotEmpty() }
+            chooseTool(4, "Draw")
+            assertEquals(.10f, width.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .001f)
+            preview.performTouchInput { swipe(center - Offset(this.width / 5f, 0f), center + Offset(this.width / 5f, 0f)) }
+            compose.waitUntil(5_000) {
+                val pixels = preview.captureToImage().toPixelMap()
+                pixels[pixels.width / 2, pixels.height / 2].toArgb() == Color.BLUE
+            }
+        } finally {
+            prefs.photoBrushColor = savedColor
+            prefs.photoBrushSize = savedSize
+            ctx.contentResolver.delete(uri, null, null)
+        }
+    }
 
     @Test fun rotateAndFlipKeepPreviewAndExportInTheSameOrientation() {
         val image = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)

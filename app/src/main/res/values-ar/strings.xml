@@ -1,4 +1,10 @@
 <resources>
+    <string name="photo_original_preview">الصورة الأصلية</string>
+    <string name="photo_reset_adjustments">إعادة ضبط التعديلات</string>
+    <string name="photo_straighten">استقامة الصورة</string>
+    <string name="photo_straighten_angle">استقامة الصورة %1$d°</string>
+    <string name="photo_straighten_reset">إعادة ضبط الزاوية</string>
+    <string name="photo_brush_width">السُمك</string>
     <string name="collage_tool_layout">التخطيط</string>
     <string name="collage_tool_background">الخلفية</string>
     <string name="collage_tool_border">الحدود</string>
