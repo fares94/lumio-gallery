@@ -125,6 +125,7 @@ internal fun snapCollageDivider(raw: Float, equal: Float, threshold: Float, snap
 }
 
 internal class CollageGeometry(val draft: CollageDraft, val width: Float, val height: Float) {
+    val isThreePhotoSplit = draft.layout == CollageLayout.SPLIT && draft.photos.size == 3
     val unit = minOf(width, height)
     val margin = draft.margin * unit
     val columns = minOf(draft.layout.columns, draft.photos.size.coerceAtLeast(1))
@@ -179,7 +180,8 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
             val start = along(divider, divider.start)
             val end = along(divider, divider.end)
             val withinSegment = cross >= start && (cross < end || divider.end == 1f && cross == end)
-            val inRange = withinSegment && (draft.layout != CollageLayout.SPLIT || gripDistance <= tolerance)
+            val hitsFullSegment = draft.layout != CollageLayout.SPLIT || (isThreePhotoSplit && divider.vertical)
+            val inRange = withinSegment && (hitsFullSegment || gripDistance <= tolerance)
             if (inRange && distance <= tolerance) divider to (distance + gripDistance * .01f) else null
         }.minByOrNull { it.second }?.first
 
@@ -270,6 +272,7 @@ internal fun drawCollage(
     background: Bitmap?,
     selected: Int? = null,
     accent: Int = Color.WHITE,
+    showDividerHandles: Boolean = false,
     loadPhoto: (CollagePhoto, RectF, (Bitmap) -> Unit) -> Unit
 ) {
     val draft = geometry.draft
@@ -311,14 +314,18 @@ internal fun drawCollage(
             paint.color = accent
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = geometry.unit / 120
-            canvas.drawRoundRect(tile, radius, radius, paint)
+            if (geometry.isThreePhotoSplit) {
+                canvas.save()
+                canvas.clipRect(tile)
+                canvas.drawRoundRect(tile, radius, radius, paint)
+                canvas.restore()
+            } else canvas.drawRoundRect(tile, radius, radius, paint)
             paint.style = Paint.Style.FILL
         }
         canvas.restore()
     }
-    if (selected != null) {
-        paint.color = accent
-        val handle = geometry.unit / 72
+    if (showDividerHandles) {
+        val handle = if (geometry.isThreePhotoSplit) geometry.unit / 54 else geometry.unit / 72
         for (divider in geometry.dividers()) {
             val axis = geometry.position(divider)
             val cross = geometry.along(divider, divider.grip)
@@ -327,8 +334,24 @@ internal fun drawCollage(
             canvas.save()
             if (divider.vertical) canvas.clipRect(0f, start, geometry.width, end)
             else canvas.clipRect(start, 0f, end, geometry.height)
-            if (divider.vertical) canvas.drawCircle(axis, cross, handle, paint)
-            else canvas.drawCircle(cross, axis, handle, paint)
+            val x = if (divider.vertical) axis else cross
+            val y = if (divider.vertical) cross else axis
+            if (geometry.isThreePhotoSplit) {
+                if (divider.vertical) {
+                    paint.color = Color.BLACK
+                    paint.strokeWidth = handle * .55f
+                    canvas.drawLine(axis, start, axis, end, paint)
+                    paint.color = Color.WHITE
+                    paint.strokeWidth = handle * .24f
+                    canvas.drawLine(axis, start, axis, end, paint)
+                }
+                paint.color = Color.BLACK
+                canvas.drawCircle(x, y, handle * 1.35f, paint)
+                paint.color = Color.WHITE
+                canvas.drawCircle(x, y, handle * 1.17f, paint)
+            }
+            paint.color = accent
+            canvas.drawCircle(x, y, handle, paint)
             canvas.restore()
         }
     }

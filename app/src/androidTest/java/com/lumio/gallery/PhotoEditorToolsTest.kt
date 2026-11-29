@@ -2,6 +2,8 @@ package com.lumio.gallery
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.content.ContentUris
+import android.provider.MediaStore
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -29,12 +31,77 @@ import com.lumio.gallery.ui.screens.EditablePhotoOverlays
 import com.lumio.gallery.ui.screens.OverlayTool
 import com.lumio.gallery.ui.screens.PhotoEditorScreen
 import com.lumio.gallery.ui.screens.PhotoFontSizeSlider
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
 class PhotoEditorToolsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun heldRoughCircleClosesTheSeamAndSavesToPng() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val stem = "smart-ink-${android.os.SystemClock.uptimeMillis()}"
+        val saved = java.util.concurrent.atomic.AtomicBoolean()
+        val ticks = java.util.concurrent.atomic.AtomicInteger()
+        val uri = writeMedia(context, "$stem.png", "image/png", "Pictures/Lumio") {
+            val bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+            try { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } finally { bitmap.recycle() }
+        }
+        fun savedCopy() = resolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf("${stem}_edited.png"), null
+        )?.use {
+            if (it.moveToFirst()) ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, it.getLong(0)) else null
+        }
+        try {
+            val item = MediaItem(814, uri, "$stem.png", 1, false, "image/png", 1, "Lumio", 0, 1, 160, 160, 1)
+            val haptics = object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                    if (hapticFeedbackType == HapticFeedbackType.TextHandleMove) ticks.incrementAndGet()
+                }
+            }
+            compose.setContent {
+                CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                    MaterialTheme { PhotoEditorScreen(viewModel(), item, {}, { saved.set(true) }, { _, _ -> }) }
+                }
+            }
+            val preview = compose.onNodeWithContentDescription("Photo preview")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Photo preview").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Editing tools").performScrollToIndex(4)
+            compose.onNodeWithText("Draw").performClick()
+            preview.performTouchInput {
+                fun sample(i: Int): Offset {
+                    val angle = i * 2 * PI / 40
+                    val radius = width * .29 * (1 + .055 * sin(angle * 5))
+                    return center + Offset((radius * cos(angle)).toFloat(), (radius * sin(angle)).toFloat())
+                }
+                down(sample(0))
+                for (i in 1..37) moveTo(0, sample(i))
+            }
+            compose.waitUntil(3_000) { ticks.get() == 1 }
+            preview.performTouchInput { up() }
+            compose.onNodeWithContentDescription("More").performClick()
+            compose.onNodeWithText("Save a copy").performClick()
+            compose.waitUntil(6_000) { saved.get() }
+            val bitmap = readBitmap(context, checkNotNull(savedCopy()))
+            try {
+                assertEquals(160, bitmap.width)
+                assertEquals(160, bitmap.height)
+                assertEquals(Color.WHITE, bitmap.getPixel(80, 80))
+                val closedGap = (121..129).any { x ->
+                    (67..72).any { y -> bitmap.getPixel(x, y) != Color.WHITE }
+                }
+                assertTrue("The saved correction must cover the gap in the original stroke", closedGap)
+            } finally { bitmap.recycle() }
+        } finally {
+            savedCopy()?.let { resolver.delete(it, null, null) }
+            resolver.delete(uri, null, null)
+        }
+    }
 
     @Test fun correctedStrokeUndoAndRedoAreOneEdit() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

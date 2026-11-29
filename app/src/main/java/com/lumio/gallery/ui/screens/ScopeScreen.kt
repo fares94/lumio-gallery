@@ -114,7 +114,6 @@ fun ScopeScreen(
     DisposableEffect(Unit) { onDispose { setNavHidden(false); onSelectionChange(false) } }
     BackHandler(selecting) { exitSelection() }
 
-    var deleteSelection by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var pendingTrash by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
@@ -123,6 +122,16 @@ fun ScopeScreen(
         }
         pendingTrash = emptyList()
         vm.refresh()
+    }
+    fun trashSelection(items: List<MediaItem>) {
+        if (items.isEmpty() || pendingTrash.isNotEmpty()) return
+        pendingTrash = items
+        runCatching {
+            launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(items)).build())
+        }.onFailure {
+            pendingTrash = emptyList()
+            message = "Could not move items to the Recycle bin"
+        }
     }
     val chosen = list.filter { it.id in selected }
 
@@ -215,24 +224,10 @@ fun ScopeScreen(
                 enabled = selected.isNotEmpty(),
                 onShare = { shareItems(ctx, chosen) },
                 onFavorite = { vm.toggleFav(selected); exitSelection() },
-                onDelete = { if (pendingTrash.isEmpty()) deleteSelection = chosen }, onCreate = { creating = true }, onMore = { more = true }
+                onDelete = { trashSelection(chosen) }, onCreate = { creating = true }, onMore = { more = true }
             )
         }
     }
-    if (deleteSelection.isNotEmpty()) DeleteMediaSheet(
-        items = deleteSelection,
-        onCancel = { deleteSelection = emptyList() },
-        onDelete = {
-            pendingTrash = deleteSelection
-            deleteSelection = emptyList()
-            runCatching {
-                launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(pendingTrash)).build())
-            }.onFailure {
-                pendingTrash = emptyList()
-                message = "Could not move items to the Recycle bin"
-            }
-        }
-    )
     coverDialog()
     if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Largest", "Name A–Z", "Name Z–A", "Newest", "Oldest", "Smallest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {

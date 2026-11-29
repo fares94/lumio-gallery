@@ -267,12 +267,21 @@ fun ViewerScreen(
         }
     }
     BackHandler { if (showInfo || panelVisible) setInfo(false) else onBack() }
-    var deleteTarget by remember { mutableStateOf<MediaItem?>(null) }
     var pendingTrash by remember { mutableStateOf<MediaItem?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) pendingTrash?.let { vm.recordTrash(listOf(it)) }
         pendingTrash = null
         vm.refresh()
+    }
+    fun trashItem(item: MediaItem) {
+        if (pendingTrash != null) return
+        pendingTrash = item
+        runCatching {
+            launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(item))).build())
+        }.onFailure {
+            pendingTrash = null
+            Toast.makeText(ctx, "Could not move item to the Recycle bin", Toast.LENGTH_SHORT).show()
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -452,9 +461,7 @@ fun ViewerScreen(
                     IconButton(onClick = { setInfo(true) }) {
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }
-                    IconButton(onClick = {
-                        if (pendingTrash == null) deleteTarget = current
-                    }) {
+                    IconButton(onClick = { trashItem(current) }) {
                         Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color.White)
                     }
                 }
@@ -527,22 +534,6 @@ fun ViewerScreen(
 
     }
 
-    deleteTarget?.let { target ->
-        DeleteMediaSheet(
-            items = listOf(target),
-            onCancel = { deleteTarget = null },
-            onDelete = {
-                deleteTarget = null
-                pendingTrash = target
-                runCatching {
-                    launcher.launch(IntentSenderRequest.Builder(vm.trashIntent(listOf(target))).build())
-                }.onFailure {
-                    pendingTrash = null
-                    Toast.makeText(ctx, "Could not move item to the Recycle bin", Toast.LENGTH_SHORT).show()
-                }
-            }
-        )
-    }
     if (gifDialog && current != null) GifDialog(listOf(current), { gifDialog = false }, { vm.refresh(); gifDialog = false })
     renameTarget?.let { item ->
         AlertDialog(

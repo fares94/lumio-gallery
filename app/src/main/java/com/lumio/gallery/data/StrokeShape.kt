@@ -37,17 +37,23 @@ internal fun recognizeStroke(input: List<StrokePoint>, minSize: Double): FittedS
     }
     if (gap > diameter * .13) {
         val corners = simplify(samples, diameter * .035)
-        return fitArrow(corners) ?: fitArrow(corners.asReversed())
+        val arrow = fitArrow(corners) ?: fitArrow(corners.asReversed())
+        if (arrow != null) return arrow
     }
-    if (length < diameter * 1.95 || gap > length * .07) return null
+    if (length < diameter * 1.95 || gap > minOf(diameter * .24, length * .105)) return null
     val closed = resample(samples + samples.first()).dropLast(1)
     val first = closed.indices.maxBy { (closed[it] - closed.first()).length() }
     val opposite = closed.indices.maxBy { (closed[it] - closed[first]).length() }
     val ordered = closed.drop(first) + closed.take(first) + closed[first]
     val split = (opposite - first).mod(closed.size)
-    val vertices = simplify(ordered.take(split + 1), diameter * .05).dropLast(1) +
-        simplify(ordered.drop(split), diameter * .05).dropLast(1)
-    return fitPolygon(closed, vertices, diameter) ?: fitOval(closed)
+    // A rough corner or a gap at the seam may introduce a short extra edge.
+    // Try a coarser fit, but always measure its error against the full stroke.
+    for (tolerance in listOf(.05, .067, .082)) {
+        val vertices = simplify(ordered.take(split + 1), diameter * tolerance).dropLast(1) +
+            simplify(ordered.drop(split), diameter * tolerance).dropLast(1)
+        fitPolygon(samples, vertices, diameter)?.let { return it }
+    }
+    return fitOval(closed, samples)
 }
 
 private fun resample(points: List<StrokePoint>): List<StrokePoint> {
@@ -125,7 +131,7 @@ private fun fitPolygon(samples: List<StrokePoint>, corners: List<StrokePoint>, d
         if (maxCornerCosine > .90) return null
         FittedStroke(StrokeShape.TRIANGLE, corners)
     } else {
-        if (maxCornerCosine > .26 || lengths[0] / lengths[2] !in .75..1.34 || lengths[1] / lengths[3] !in .75..1.34) return null
+        if (maxCornerCosine > .37 || lengths[0] / lengths[2] !in .66..1.52 || lengths[1] / lengths[3] !in .66..1.52) return null
         val heading = edges[0] - edges[2]
         val x = heading * (1.0 / heading.length())
         val perpendicular = StrokePoint(-x.y, x.x)
@@ -133,7 +139,7 @@ private fun fitPolygon(samples: List<StrokePoint>, corners: List<StrokePoint>, d
         val center = corners.reduce { a, b -> a + b } * .25
         val width = (lengths[0] + lengths[2]) / 2
         val height = (lengths[1] + lengths[3]) / 2
-        val square = minOf(width, height) / maxOf(width, height) >= .86
+        val square = minOf(width, height) / maxOf(width, height) >= .83
         val u = x * (if (square) (width + height) / 4 else width / 2)
         val v = y * (if (square) (width + height) / 4 else height / 2)
         FittedStroke(if (square) StrokeShape.SQUARE else StrokeShape.RECTANGLE,
@@ -145,11 +151,11 @@ private fun fitPolygon(samples: List<StrokePoint>, corners: List<StrokePoint>, d
     }
     val lengthRatio = pathLength(samples + samples.first()) / pathLength(closed)
     return fitted.copy(points = closed).takeIf {
-        residuals.average() <= diameter * .029 && residuals.max() <= diameter * .071 && lengthRatio in .90..1.13
+        residuals.average() <= diameter * .038 && residuals.max() <= diameter * .095 && lengthRatio in .86..1.16
     }
 }
 
-private fun fitOval(samples: List<StrokePoint>): FittedStroke? {
+private fun fitOval(samples: List<StrokePoint>, traced: List<StrokePoint>): FittedStroke? {
     val midpoint = samples.reduce { a, b -> a + b } * (1.0 / samples.size)
     val relative = samples.map { it - midpoint }
     val angle = .5 * atan2(2 * relative.sumOf { it.x * it.y }, relative.sumOf { it.x * it.x - it.y * it.y })
@@ -167,14 +173,17 @@ private fun fitOval(samples: List<StrokePoint>): FittedStroke? {
     val a = if (circle) (width + height) / 2 else width
     val b = if (circle) a else height
     val normalized = x.indices.map { StrokePoint((x[it] - offsetX) / a, (y[it] - offsetY) / b) }
-    val residual = normalized.map { abs(it.length() - 1) }
-    if (sqrt(residual.sumOf { it * it } / residual.size) > .075 || residual.max() > .17) return null
+    val center = midpoint + major * offsetX + minor * offsetY
+    val residual = traced.map {
+        val point = it - center
+        abs(hypot(point.dot(major) / a, point.dot(minor) / b) - 1)
+    }
+    if (sqrt(residual.sumOf { it * it } / residual.size) > .105 || residual.max() > .23) return null
     val steps = normalized.indices.map {
         val next = normalized[(it + 1) % normalized.size]
         atan2(normalized[it].cross(next), normalized[it].dot(next))
     }
     if (abs(steps.sum()) !in 5.9..6.7 || steps.sumOf { abs(it) } > 7.15) return null
-    val center = midpoint + major * offsetX + minor * offsetY
     return FittedStroke(if (circle) StrokeShape.CIRCLE else StrokeShape.ELLIPSE, List(65) { i ->
         val t = 2 * PI * i / 64
         center + major * (a * cos(t)) + minor * (b * sin(t))

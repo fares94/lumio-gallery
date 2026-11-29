@@ -90,7 +90,8 @@ internal fun Modifier.paintOrZoom(
         }
         var multiTouch = false
         var holdAnchor = first.position
-        val tolerance = 3.dp.toPx()
+        val tolerance = 5.dp.toPx()
+        var holdSampleCount = points.size
         var recognitionAt = if (smartInk) SystemClock.uptimeMillis() + 500L else null
         var correction: List<Pair<Float, Float>>? = null
         try {
@@ -103,7 +104,9 @@ internal fun Modifier.paintOrZoom(
                 }
                 if (event == null) {
                     recognitionAt = null
-                    val fit = recognizeStroke(points.map { (x, y) ->
+                    // Keep all points for freehand ink, but omit the stationary tail from the fit.
+                    val fitPoints = if (holdSampleCount < points.size) points.take(holdSampleCount) + points.last() else points
+                    val fit = recognizeStroke(fitPoints.map { (x, y) ->
                         StrokePoint(x.toDouble() * size.width, y.toDouble() * size.height)
                     }, (24.dp.toPx() / current().scale).toDouble())
                     if (fit != null) {
@@ -129,14 +132,14 @@ internal fun Modifier.paintOrZoom(
                     }
                 } else if (canPaint && !multiTouch) {
                     val change = event.changes.firstOrNull { it.id == first.id } ?: break
-                    if (smartInk && ((change.position - holdAnchor).getDistance() > tolerance ||
-                            change.historical.any { (it.position - holdAnchor).getDistance() > tolerance })) {
+                    change.historical.forEach { add(it.position) }
+                    add(change.position)
+                    if (smartInk && (change.position - holdAnchor).getDistance() > tolerance) {
                         holdAnchor = change.position
+                        holdSampleCount = points.size
                         recognitionAt = SystemClock.uptimeMillis() + 500L
                         correction = null
                     }
-                    change.historical.forEach { add(it.position) }
-                    add(change.position)
                     val stroke = correction ?: points.toList()
                     if (pressed == 0) onStroke(stroke) else onDraft(stroke)
                 }

@@ -138,6 +138,46 @@ class CollageInsetsTest {
         }
     }
 
+    @Test fun threePhotoSplitDragsAlongTopSegmentAndKeepsTheBottomWhole() {
+        val colors = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.YELLOW)
+        val fixtures = colors.map { color ->
+            File.createTempFile("collage-split-", ".png", compose.activity.cacheDir).also { file ->
+                val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+                try { file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                finally { bitmap.recycle() }
+            }
+        }
+        try {
+            compose.setContent {
+                MaterialTheme { CollageScreen(fixtures.map { Uri.fromFile(it) }, onClose = {}, onSaved = {}) }
+            }
+            compose.onNodeWithText("Layout").performClick()
+            compose.onNodeWithText("Adjustable split").performScrollTo().performClick().assertIsSelected()
+            val preview = compose.onNodeWithTag("collage_preview")
+            fun colorAt(x: Float, y: Float): Int {
+                val image = preview.captureToImage().toPixelMap()
+                return image[(x * image.width).toInt(), (y * image.height).toInt()].toArgb()
+            }
+            compose.waitUntil(5_000) { colorAt(.2f, .2f) == colors[0] }
+            preview.performTouchInput {
+                swipe(Offset(width * .5f, height * .12f), Offset(width * .68f, height * .12f))
+            }
+            assertEquals(colors[0], colorAt(.58f, .23f))
+            preview.performTouchInput {
+                swipe(Offset(width * .68f, height * .12f), Offset(width * .36f, height * .12f))
+            }
+            assertEquals(colors[1], colorAt(.44f, .23f))
+            assertEquals(colors[2], colorAt(.36f, .80f))
+            preview.performTouchInput {
+                swipe(Offset(width * .5f, height * .5f), Offset(width * .5f, height * .70f))
+            }
+            assertEquals(colors[0], colorAt(.20f, .60f))
+            assertEquals(colors[2], colorAt(.36f, .80f))
+        } finally {
+            fixtures.forEach { it.delete() }
+        }
+    }
+
     @Test fun layoutCardsUseArabicLabelsAndRtlOrderInDarkTheme() {
         val activity = compose.activity
         val config = Configuration(activity.resources.configuration).apply { setLocale(Locale("ar")) }

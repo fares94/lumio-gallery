@@ -46,8 +46,45 @@ class StrokeShapeTest {
         val scribble = listOf(point(0, 0), point(80, 80), point(0, 60), point(80, 0), point(0, 0))
         val tinyLine = listOf(point(2, 4), point(5, 5))
         val loop = oval(50.0, 50.0)
-        for (raw in listOf(handwriting, arc, scribble, tinyLine, loop + loop)) {
+        val jaggedLoop = List(11) {
+            val angle = it * PI / 5
+            val radius = if (it % 2 == 0) 70.0 else 27.0
+            StrokePoint(radius * cos(angle), radius * sin(angle))
+        }
+        for (raw in listOf(handwriting, arc, scribble, tinyLine, loop + loop, jaggedLoop)) {
             assertNull(recognizeStroke(rotate(raw), 24.0))
         }
+    }
+
+    @Test fun imperfectPolygonsWithAnOpenSeamAreStillRecognized() {
+        val examples = mapOf(
+            StrokeShape.TRIANGLE to listOf(
+                point(36, 4), point(76, 0), point(104, 5), point(82, 42),
+                point(54, 92), point(48, 91), point(23, 48), point(2, 5), point(15, 3)
+            ),
+            StrokeShape.SQUARE to listOf(
+                point(37, 2), point(69, -2), point(99, 4), point(104, 45), point(99, 96),
+                point(54, 102), point(4, 96), point(-3, 55), point(2, 4), point(13, 0)
+            ),
+            StrokeShape.RECTANGLE to listOf(
+                point(48, 1), point(92, -3), point(142, 3), point(148, 30), point(143, 72),
+                point(79, 77), point(4, 70), point(-4, 36), point(2, 3), point(23, 2)
+            )
+        )
+        for ((shape, points) in examples) {
+            val fit = recognizeStroke(rotate(points), 24.0)
+            assertEquals(shape.name, shape, fit?.shape)
+            assertEquals(fit?.points?.first(), fit?.points?.last())
+        }
+    }
+
+    @Test fun roughOvalsWithAnOpenSeamAreStillRecognized() {
+        fun roughOval(a: Double, b: Double) = List(89) {
+            val angle = 1.0 + it * 2 * PI / 96
+            val noise = 1 + .061 * sin(angle * 5) + .021 * cos(angle * 3)
+            StrokePoint(a * cos(angle) * noise, b * sin(angle) * noise)
+        }
+        assertEquals(StrokeShape.CIRCLE, recognizeStroke(rotate(roughOval(50.0, 49.0)), 24.0)?.shape)
+        assertEquals(StrokeShape.ELLIPSE, recognizeStroke(rotate(roughOval(79.0, 34.0)), 24.0)?.shape)
     }
 }

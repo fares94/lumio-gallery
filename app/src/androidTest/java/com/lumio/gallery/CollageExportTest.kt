@@ -45,14 +45,20 @@ class CollageExportTest {
         val clean = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val source = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
         try {
-            drawCollage(Canvas(edit), geometry, null, selected = 2, accent = Color.BLUE) { _, _, draw -> draw(source) }
+            drawCollage(Canvas(edit), geometry, null, accent = Color.BLUE, showDividerHandles = true) { _, _, draw -> draw(source) }
             drawCollage(Canvas(clean), geometry, null) { _, _, draw -> draw(source) }
             assertEquals(Color.BLUE, edit.getPixel(dividerX.toInt(), geometry.along(vertical, vertical.grip).toInt()))
             assertEquals(Color.RED, edit.getPixel(dividerX.toInt(), height / 2))
+            assertEquals(Color.RED, edit.getPixel(0, height / 2))
+            drawCollage(Canvas(edit), geometry, null, selected = 2, accent = Color.BLUE, showDividerHandles = true) { _, _, draw -> draw(source) }
             assertEquals(Color.BLUE, edit.getPixel(0, height / 2))
             assertEquals(Color.RED, edit.getPixel(0, (boundary / 2).toInt()))
             assertEquals(Color.RED, clean.getPixel(0, height / 2))
             assertEquals(Color.RED, clean.getPixel(dividerX.toInt(), geometry.along(vertical, vertical.grip).toInt()))
+            // A blue pixel already in the bottom photo belongs in both the preview and the output.
+            source.eraseColor(Color.BLUE)
+            drawCollage(Canvas(clean), geometry, null) { photo, _, draw -> if (photo.id == 2) draw(source) }
+            assertEquals(Color.BLUE, clean.getPixel(dividerX.toInt(), height / 2))
         } finally {
             source.recycle()
             edit.recycle()
@@ -65,6 +71,20 @@ class CollageExportTest {
             val cross = rotated.along(branch, branch.start) - 25f
             assertEquals(null, if (branch.vertical) rotated.dividerAt(axis, cross, 12f) else rotated.dividerAt(cross, axis, 12f))
         }
+    }
+
+    @Test fun threePhotoSplitHitsBeyondItsGripWithoutExtendingIntoTheBottomRow() {
+        val photos = List(3) { collagePhoto(it, android.net.Uri.EMPTY) }
+        val geometry = CollageGeometry(CollageDraft(photos, layout = CollageLayout.SPLIT), 360f, 480f)
+        val vertical = geometry.dividers().single { it.vertical }
+        val horizontal = geometry.dividers().single { !it.vertical }
+        val x = geometry.position(vertical)
+        val top = geometry.along(vertical, .10f)
+        assertEquals(vertical, geometry.dividerAt(x - 17f, top, 18f))
+        assertEquals(vertical, geometry.dividerAt(x + 17f, top, 18f))
+        assertEquals(null, geometry.dividerAt(x + 19f, top, 18f))
+        assertEquals(horizontal, geometry.dividerAt(x, geometry.position(horizontal), 18f))
+        assertEquals(null, geometry.dividerAt(x, 300f, 18f))
     }
 
     @Test fun adjustableLayoutsMatchPreviewAfterMovingEveryDivider() = runBlocking {

@@ -215,24 +215,31 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                             val y = down.position.y
                                             val gripTolerance = if (geometry.draft.layout == CollageLayout.SPLIT) 18.dp else 12.dp
                                             var divider = if (swapping) null else geometry.dividerAt(x, y, gripTolerance.toPx())
-                                            val photoIndex = geometry.hit(x, y)
+                                            val lockedDivider = geometry.isThreePhotoSplit && divider != null
+                                            if (lockedDivider) down.consume()
+                                            val photoIndex = if (lockedDivider) null else geometry.hit(x, y)
                                             val id = photoIndex?.let { geometry.draft.photos[it].id }
                                             var movement = Offset.Zero
                                             var moved = false
+                                            var multiplePointers = false
                                             var snapped = false
                                             do {
                                                 val event = awaitPointerEvent()
-                                                if (divider != null && event.changes.count { it.pressed } > 1) {
-                                                    if (moved) return@awaitEachGesture
-                                                    divider = null
+                                                if (event.changes.count { it.pressed } > 1) {
+                                                    multiplePointers = true
+                                                    if (!lockedDivider && divider != null) {
+                                                        if (moved) return@awaitEachGesture
+                                                        divider = null
+                                                    }
                                                 }
-                                                val pan = event.calculatePan()
+                                                val pan = if (lockedDivider) event.changes.firstOrNull { it.id == down.id && it.pressed }
+                                                    ?.let { it.position - it.previousPosition } ?: Offset.Zero else event.calculatePan()
                                                 val zoom = event.calculateZoom()
                                                 val rotation = event.calculateRotation()
                                                 movement += pan
                                                 val transforming = event.changes.count { it.pressed && it.previousPressed } > 1
                                                 val candidate = divider
-                                                if (!moved && candidate != null && movement.getDistance() > viewConfiguration.touchSlop &&
+                                                if (!lockedDivider && !moved && candidate != null && movement.getDistance() > viewConfiguration.touchSlop &&
                                                     (abs(movement.x) > abs(movement.y)) != candidate.vertical
                                                 ) divider = null
                                                 if (!moved && (movement.getDistance() > viewConfiguration.touchSlop || transforming)) {
@@ -285,9 +292,10 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                                     }
                                                     event.changes.forEach { it.consume() }
                                                 }
+                                                if (lockedDivider && !moved) event.changes.forEach { it.consume() }
                                             } while (event.changes.any { it.pressed })
                                             val tappedDivider = divider
-                                            if (!moved && tappedDivider != null) {
+                                            if (!moved && tappedDivider != null && !multiplePointers) {
                                                 val layout = geometry.draft.layout
                                                 val previous = lastDividerTap
                                                 val interval = down.uptimeMillis - (previous?.third ?: 0L)
@@ -308,7 +316,8 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                             ) {
                                 if (size.width <= 0f || size.height <= 0f) return@Canvas
                                 drawIntoCanvas { canvas ->
-                                    drawCollage(canvas.nativeCanvas, CollageGeometry(draft, size.width, size.height), background, selected, accent) { photo, _, draw ->
+                                    drawCollage(canvas.nativeCanvas, CollageGeometry(draft, size.width, size.height), background,
+                                        selected, accent, showDividerHandles = true) { photo, _, draw ->
                                         previewPhotos[photo.uri]?.let(draw)
                                     }
                                 }

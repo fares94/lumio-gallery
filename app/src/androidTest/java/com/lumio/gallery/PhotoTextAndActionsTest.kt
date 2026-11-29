@@ -50,7 +50,7 @@ class PhotoTextAndActionsTest {
         assertFalse(canCreateCollage(listOf(first, second.copy(mime = "image/svg+xml"))))
     }
 
-    @Test fun deleteRunsOnlyAfterConfirmation() {
+    @Test fun permanentDeleteKeepsItsAppConfirmation() {
         val visible = mutableStateOf(true)
         var deletions = 0
         val photo = MediaItem(1, Uri.parse("content://media/images/1"), "photo.jpg", 1L,
@@ -59,15 +59,16 @@ class PhotoTextAndActionsTest {
             MaterialTheme {
                 if (visible.value) DeleteMediaSheet(
                     items = listOf(photo),
+                    permanent = true,
                     onCancel = { visible.value = false },
                     onDelete = { deletions++; visible.value = false }
                 )
             }
         }
-        compose.onNodeWithText("Move this photo to Recycle bin?").assertExists()
+        compose.onNodeWithText("Permanently delete this photo?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle { assertEquals(0, deletions); visible.value = true }
-        compose.onNodeWithText("Move to Recycle bin", substring = false).performClick()
+        compose.onNodeWithText("Delete permanently", substring = false).performClick()
         compose.runOnIdle { assertEquals(1, deletions) }
     }
 }
