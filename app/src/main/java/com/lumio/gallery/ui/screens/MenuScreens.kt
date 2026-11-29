@@ -1,5 +1,6 @@
 package com.lumio.gallery.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -78,6 +82,9 @@ import coil.request.ImageRequest
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.data.Prefs
 import com.lumio.gallery.ui.theme.Appearance
+import com.lumio.gallery.ui.theme.ThemeColor
+import com.lumio.gallery.ui.theme.colorSchemeFor
+import com.lumio.gallery.ui.theme.useDarkColors
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.MediaGrid
@@ -152,20 +159,27 @@ fun SettingsScreen(onBack: () -> Unit) {
     val prefs = remember(context) { Prefs(context) }
     var autoPlay by remember { mutableStateOf(prefs.autoPlayVideos) }
     var startMuted by remember { mutableStateOf(prefs.startVideosMuted) }
+    var showThemeColors by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         ScreenHeader(title = stringResource(R.string.menu_settings), onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            Text("Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+            Text(stringResource(R.string.settings_appearance), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
             Column(Modifier.selectableGroup()) {
-                listOf("light" to "Light mode", "dark" to "Dark mode", "system" to "Follow system").forEach { (key, label) ->
+                listOf("light" to R.string.settings_light, "dark" to R.string.settings_dark, "system" to R.string.settings_follow_system).forEach { (key, label) ->
                     val selected = Appearance.mode == key
                     ListItem(
-                        headlineContent = { Text(label) },
+                        headlineContent = { Text(stringResource(label)) },
                         leadingContent = { RadioButton(selected, onClick = null) },
                         modifier = Modifier.selectable(selected, role = Role.RadioButton) { Appearance.set(context, key) }
                     )
                 }
             }
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.theme_color_title)) },
+                supportingContent = { Text(stringResource(Appearance.color.label)) },
+                trailingContent = { ThemeSwatch(MaterialTheme.colorScheme.primary) },
+                modifier = Modifier.clickable { showThemeColors = true }
+            )
             Text("Video playback", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
             ListItem(
                 headlineContent = { Text("Auto-play videos") },
@@ -185,6 +199,54 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
         }
     }
+    if (showThemeColors) ThemeColorDialog(
+        onDismiss = { showThemeColors = false },
+        onSelect = {
+            Appearance.setColor(context, it)
+            showThemeColors = false
+        }
+    )
+}
+
+@Composable
+private fun ThemeColorDialog(onDismiss: () -> Unit, onSelect: (ThemeColor) -> Unit) {
+    val dark = useDarkColors(Appearance.mode, isSystemInDarkTheme())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.theme_color_title)) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 370.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
+                ThemeColor.entries.forEach { theme ->
+                    val selected = theme == Appearance.color
+                    val palette = colorSchemeFor(theme, dark)
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(selected, role = Role.RadioButton) { onSelect(theme) },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected, onClick = null)
+                        ThemeSwatch(palette.primary)
+                        Column {
+                            Text(stringResource(theme.label))
+                            if (theme == ThemeColor.DYNAMIC && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                                Text(stringResource(R.string.theme_color_dynamic_fallback), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.theme_color_close)) } }
+    )
+}
+
+@Composable
+private fun ThemeSwatch(color: Color) {
+    Box(
+        Modifier.size(22.dp).background(color, CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+    )
 }
 
 @Composable

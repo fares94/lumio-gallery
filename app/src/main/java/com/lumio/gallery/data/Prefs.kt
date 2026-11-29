@@ -5,6 +5,14 @@ import android.content.Context
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("lumio", Context.MODE_PRIVATE)
 
+    var appearanceMode: String
+        get() = sp.getString("appearance", "system") ?: "system"
+        set(value) { sp.edit().putString("appearance", value).apply() }
+
+    var themeColor: String?
+        get() = sp.getString("theme_color", null)
+        set(value) { sp.edit().putString("theme_color", value).apply() }
+
     var autoPlayVideos: Boolean
         get() = sp.getBoolean("video_autoplay", false)
         set(value) { sp.edit().putBoolean("video_autoplay", value).apply() }

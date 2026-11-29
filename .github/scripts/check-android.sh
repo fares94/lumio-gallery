@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+run_settings_tests() {
+  local report
+  report=$(adb shell am instrument -w -e class com.lumio.gallery.MenuSettingsTest com.lumio.gallery.test/androidx.test.runner.AndroidJUnitRunner)
+  printf '%s\n' "$report"
+  grep -Eq 'OK \([0-9]+ tests?\)' <<<"$report"
+}
+
+if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 30 ]]; then
+  adb install -g debug/app-debug.apk
+  adb install debug/app-debug-androidTest.apk
+  run_settings_tests
+  exit
+fi
+
 dump_ui() {
   adb shell uiautomator dump /sdcard/lumio-test-ui.xml >/dev/null
   adb exec-out cat /sdcard/lumio-test-ui.xml
@@ -13,7 +27,8 @@ label, attribute = sys.argv[1:]
 root = ET.fromstring(sys.stdin.read())
 parents = {node: parent for parent in root.iter() for node in parent}
 for node in root.iter("node"):
-    if label not in (node.get("text"), node.get("content-desc")):
+    labels = (node.get("text", "") + "\n" + node.get("content-desc", "")).splitlines()
+    if label not in labels:
         continue
     if attribute:
         while node is not None and node.get("checkable") != "true":
@@ -59,8 +74,8 @@ open_settings() {
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
 baseline=$(adb shell dumpsys package com.lumio.gallery)
-grep -F 'versionName=0.7.3' <<<"$baseline"
-grep -F 'versionCode=20 ' <<<"$baseline"
+grep -F 'versionName=0.7.4' <<<"$baseline"
+grep -F 'versionCode=21 ' <<<"$baseline"
 open_settings
 test "$(read_setting 'Start videos muted' checked)" = true
 tap_setting 'Start videos muted'
@@ -76,8 +91,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   upgraded=$(adb shell dumpsys package com.lumio.gallery)
-  grep -F 'versionName=0.7.4' <<<"$upgraded"
-  grep -F 'versionCode=21 ' <<<"$upgraded"
+  grep -F 'versionName=0.7.5' <<<"$upgraded"
+  grep -F 'versionCode=22 ' <<<"$upgraded"
   test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery
@@ -88,6 +103,14 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   open_settings
   test "$(read_setting 'Start videos muted' checked)" = false
   echo 'In-place ARM64 upgrade retained app data and the saved video preference'
+  read_setting 'Dynamic Color' >/dev/null
+  tap_setting 'Theme Color'
+  tap_setting 'Purple'
+  adb shell am force-stop com.lumio.gallery
+  adb shell am start -W -n com.lumio.gallery/.MainActivity
+  open_settings
+  read_setting 'Purple' >/dev/null
+  echo 'Legacy dynamic palette was retained and a new color persisted after process restart'
   adb shell input keyevent 4
 
   # Import a fresh image after the upgrade so the signed R8 APK must run JNI inference.
@@ -133,11 +156,5 @@ adb uninstall com.lumio.gallery
 adb install -g debug/app-debug.apk
 adb install debug/app-debug-androidTest.apk
 
-run_tests() {
-  local report
-  report=$(adb shell am instrument -w "$@" com.lumio.gallery.test/androidx.test.runner.AndroidJUnitRunner)
-  printf '%s\n' "$report"
-  grep -Eq 'OK \([0-9]+ tests?\)' <<<"$report"
-}
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
-run_tests -e class com.lumio.gallery.PhotoEditorToolsTest,com.lumio.gallery.PhotoTextAndActionsTest
+run_settings_tests

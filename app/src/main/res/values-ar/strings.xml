@@ -1,4 +1,18 @@
 <resources>
+    <string name="settings_appearance">المظهر</string>
+    <string name="settings_light">الوضع الفاتح</string>
+    <string name="settings_dark">الوضع الداكن</string>
+    <string name="settings_follow_system">مطابقة النظام</string>
+    <string name="theme_color_title">لون المظهر</string>
+    <string name="theme_color_blue">أزرق</string>
+    <string name="theme_color_green">أخضر</string>
+    <string name="theme_color_red">أحمر</string>
+    <string name="theme_color_black">أسود</string>
+    <string name="theme_color_gray">رمادي</string>
+    <string name="theme_color_purple">بنفسجي</string>
+    <string name="theme_color_dynamic">ألوان النظام</string>
+    <string name="theme_color_dynamic_fallback">يُستخدم اللون الأزرق على أندرويد ١١.</string>
+    <string name="theme_color_close">إغلاق</string>
     <string name="photo_original_preview">الصورة الأصلية</string>
     <string name="photo_reset_adjustments">إعادة ضبط التعديلات</string>
     <string name="photo_straighten">استقامة الصورة</string>
