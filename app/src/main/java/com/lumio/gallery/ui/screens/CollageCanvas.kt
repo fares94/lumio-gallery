@@ -326,7 +326,9 @@ internal fun drawCollage(
     }
     if (showDividerHandles) {
         val handle = if (geometry.isThreePhotoSplit) geometry.unit / 54 else geometry.unit / 72
-        for (divider in geometry.dividers()) {
+        val dividers = geometry.dividers()
+        // At the minimum top-row height the boundary grip must not cover the vertical grip.
+        for (divider in if (geometry.isThreePhotoSplit) dividers.asReversed() else dividers) {
             val axis = geometry.position(divider)
             val cross = geometry.along(divider, divider.grip)
             val start = geometry.along(divider, divider.start)

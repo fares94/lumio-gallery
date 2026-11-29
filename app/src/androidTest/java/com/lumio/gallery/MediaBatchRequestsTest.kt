@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -87,6 +88,7 @@ class MediaBatchRequestsTest {
             }
             compose.setContent {
                 val vm: GalleryViewModel = viewModel()
+                LaunchedEffect(vm) { vm.refresh() }
                 val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
                     result.set(it.resultCode)
                 }
