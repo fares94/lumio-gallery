@@ -25,6 +25,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollageExportTest {
+    @Test fun splitDividerCannotLeakIntoFullWidthCellOrExport() {
+        val width = 300
+        val height = 280
+        val photos = List(3) { collagePhoto(it, android.net.Uri.EMPTY) }
+        val draft = CollageDraft(photos, layout = CollageLayout.SPLIT, rowCuts = mapOf(1 to .04f), margin = 0f, spacing = 0f)
+        val geometry = CollageGeometry(draft, width.toFloat(), height.toFloat())
+        val vertical = geometry.dividers().single { it.vertical }
+        val horizontal = geometry.dividers().single { !it.vertical }
+        val dividerX = geometry.position(vertical)
+        val boundary = geometry.position(horizontal)
+        assertEquals(0f, geometry.tile(2).left, .001f)
+        assertEquals(width.toFloat(), geometry.tile(2).right, .001f)
+        assertEquals(boundary, geometry.along(vertical, vertical.end), .001f)
+        assertEquals(vertical, geometry.dividerAt(dividerX, geometry.along(vertical, vertical.grip), 20f))
+        assertEquals(horizontal, geometry.dividerAt(dividerX, boundary + 1, 20f))
+        assertEquals(null, geometry.dividerAt(dividerX, height / 2f, 20f))
+        val edit = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val clean = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val source = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        try {
+            drawCollage(Canvas(edit), geometry, null, selected = 2, accent = Color.BLUE) { _, _, draw -> draw(source) }
+            drawCollage(Canvas(clean), geometry, null) { _, _, draw -> draw(source) }
+            assertEquals(Color.BLUE, edit.getPixel(dividerX.toInt(), geometry.along(vertical, vertical.grip).toInt()))
+            assertEquals(Color.RED, edit.getPixel(dividerX.toInt(), height / 2))
+            assertEquals(Color.BLUE, edit.getPixel(0, height / 2))
+            assertEquals(Color.RED, edit.getPixel(0, (boundary / 2).toInt()))
+            assertEquals(Color.RED, clean.getPixel(0, height / 2))
+            assertEquals(Color.RED, clean.getPixel(dividerX.toInt(), geometry.along(vertical, vertical.grip).toInt()))
+        } finally {
+            source.recycle()
+            edit.recycle()
+            clean.recycle()
+        }
+        for (layout in listOf(CollageLayout.LARGE_TOP, CollageLayout.LARGE_LEFT)) {
+            val rotated = CollageGeometry(draft.copy(layout = layout, rowCuts = emptyMap()), width.toFloat(), height.toFloat())
+            val branch = rotated.dividers().single { it.start > 0f }
+            val axis = rotated.position(branch)
+            val cross = rotated.along(branch, branch.start) - 25f
+            assertEquals(null, if (branch.vertical) rotated.dividerAt(axis, cross, 12f) else rotated.dividerAt(cross, axis, 12f))
+        }
+    }
+
     @Test fun adjustableLayoutsMatchPreviewAfterMovingEveryDivider() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val png = imageFormats.first { it.mime == "image/png" }

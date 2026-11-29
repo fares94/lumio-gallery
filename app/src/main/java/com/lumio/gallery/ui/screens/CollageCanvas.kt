@@ -176,8 +176,10 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
             val cross = if (divider.vertical) y else x
             val distance = abs(axis - position(divider))
             val gripDistance = abs(cross - along(divider, divider.grip))
-            val inRange = if (draft.layout == CollageLayout.SPLIT) gripDistance <= tolerance
-                else cross in along(divider, divider.start)..along(divider, divider.end)
+            val start = along(divider, divider.start)
+            val end = along(divider, divider.end)
+            val withinSegment = cross >= start && (cross < end || divider.end == 1f && cross == end)
+            val inRange = withinSegment && (draft.layout != CollageLayout.SPLIT || gripDistance <= tolerance)
             if (inRange && distance <= tolerance) divider to (distance + gripDistance * .01f) else null
         }.minByOrNull { it.second }?.first
 
@@ -217,10 +219,11 @@ internal class CollageGeometry(val draft: CollageDraft, val width: Float, val he
         val col = index % columns
         val perRow = minOf(columns, draft.photos.size - row * columns)
         val split = draft.layout == CollageLayout.SPLIT
-        val left = if (split && col == 1) dividerX() else margin + contentWidth * col / perRow
-        val right = if (split && col == 0 && perRow == 2) dividerX() else margin + contentWidth * (col + 1) / perRow
         val top = if (split) dividerY(row) else margin + contentHeight * row / rows
         val bottom = if (split) dividerY(row + 1) else margin + contentHeight * (row + 1) / rows
+        if (perRow == 1) return RectF(margin, top, margin + contentWidth, bottom)
+        val left = if (split && col == 1) dividerX() else margin + contentWidth * col / perRow
+        val right = if (split && col == 0) dividerX() else margin + contentWidth * (col + 1) / perRow
         return RectF(left, top, right, bottom)
     }
 
@@ -319,8 +322,14 @@ internal fun drawCollage(
         for (divider in geometry.dividers()) {
             val axis = geometry.position(divider)
             val cross = geometry.along(divider, divider.grip)
+            val start = geometry.along(divider, divider.start)
+            val end = geometry.along(divider, divider.end)
+            canvas.save()
+            if (divider.vertical) canvas.clipRect(0f, start, geometry.width, end)
+            else canvas.clipRect(start, 0f, end, geometry.height)
             if (divider.vertical) canvas.drawCircle(axis, cross, handle, paint)
             else canvas.drawCircle(cross, axis, handle, paint)
+            canvas.restore()
         }
     }
     canvas.restore()
