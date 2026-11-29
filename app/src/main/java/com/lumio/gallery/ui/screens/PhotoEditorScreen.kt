@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -144,16 +145,20 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var viewport by remember(edit.rotation, edit.mirror, edit.left, edit.top, edit.right, edit.bottom) {
         mutableStateOf(PhotoViewport())
     }
-    val zoomEnabled = (tab == "Draw" || tab == "Blur") && !busy
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
+    val zoomEnabled = (tab == "Draw" || tab == "Blur" || tab == "Shapes") && !busy
     val canPeek = !busy && tab != "Draw" && (tab != "Blur" || !brushMode || brushStrength == 0)
     var showingOriginal by remember { mutableStateOf(false) }
     var selectedTextId by remember { mutableStateOf<Long?>(null) }
-    var nextTextId by remember { mutableLongStateOf(0) }
+    var selectedShapeId by remember { mutableStateOf<Long?>(null) }
+    var shapeColorTarget by remember { mutableStateOf<Long?>(null) }
+    var nextOverlayId by remember { mutableLongStateOf(0) }
+    val selectedShape = edit.shapeOverlays.firstOrNull { it.id == selectedShapeId } ?: edit.shapeOverlays.lastOrNull()
     val selectedText = edit.textOverlays.firstOrNull { it.id == selectedTextId } ?: edit.textOverlays.lastOrNull()
     val textPlacement = selectedText?.placement ?: PhotoTextPlacement()
     fun updateText(undoable: Boolean = true, update: (PhotoTextOverlay) -> PhotoTextOverlay) {
         val current = edit.textOverlays.firstOrNull { it.id == selectedTextId }
-            ?: edit.textOverlays.lastOrNull() ?: PhotoTextOverlay(nextTextId++)
+            ?: edit.textOverlays.lastOrNull() ?: PhotoTextOverlay(nextOverlayId++)
         val next = update(current)
         val result = edit.putOverlay(next)
         selectedTextId = next.id
@@ -173,7 +178,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         }
     }
     LaunchedEffect(item.uri) { try { source = withContext(Dispatchers.IO) { readBitmap(ctx,item.uri,900) } } catch (_: Exception) { message = "Unable to open image" } }
-    val imageEdit = edit.copy(textOverlays = emptyList(), strokes = emptyList(), blur = PhotoBlur())
+    val imageEdit = edit.copy(textOverlays = emptyList(), shapeOverlays = emptyList(), strokes = emptyList(), blur = PhotoBlur())
     val showingCrop = tab == "Crop"
     val displayEdit = if (showingCrop) imageEdit.copy(left = 0f, top = 0f, right = 1f, bottom = 1f, scale = 100) else imageEdit
     val preview by produceState<Bitmap?>(null, source, displayEdit) {
@@ -273,14 +278,17 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                 val h = w/ratio
                 Box(Modifier.fillMaxSize().absolutePadding(left = textRail), contentAlignment = Alignment.Center) {
                     val gesture = if (zoomEnabled) Modifier.paintOrZoom(tab,
-                        canPaint = tab == "Draw" || (brushMode && brushStrength > 0),
+                        canPaint = tab == "Draw" || (tab == "Blur" && brushMode && brushStrength > 0),
                         smartInk = tab == "Draw" && !erasing,
                         onShape = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                         current = { viewport }, onViewport = { viewport = it },
                         onDraft = { active = it }, onStroke = { inputStroke(it) }
                     ) else Modifier
                     Box(Modifier.size(w, h).semantics { contentDescription = "Photo preview" }.clipToBounds()
-                        .onSizeChanged { viewport = viewport.copy(offset = limitZoomOffset(viewport.offset, viewport.scale, it)) }
+                        .onSizeChanged {
+                            previewSize = it
+                            viewport = viewport.copy(offset = limitZoomOffset(viewport.offset, viewport.scale, it))
+                        }
                         .then(if (canPeek) Modifier.peekOriginal { showingOriginal = it } else Modifier)
                         .then(gesture)) {
                         Box(Modifier.fillMaxSize().graphicsLayer {
@@ -318,15 +326,24 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                                 }
                             }
                             if (tab == "Crop") CropOverlay(edit, straightening) { change(it) }
-                            if (tab != "Crop" && edit.textOverlays.any { it.text.isNotBlank() }) {
-                                EditablePhotoText(
-                                    edit, b.width, b.height, tab == "Text" && !busy,
-                                    onSelect = { selectedTextId = it },
-                                    onChange = { id, placement ->
-                                        edit.textOverlays.firstOrNull { it.id == id }?.let {
-                                            edit = edit.putOverlay(it.copy(placement = placement))
+                            if (!showingCrop && (edit.shapeOverlays.isNotEmpty() || edit.textOverlays.any { it.text.isNotBlank() })) {
+                                EditablePhotoOverlays(
+                                    edit, b.width, b.height,
+                                    editable = when {
+                                        busy -> null
+                                        tab == "Text" -> OverlayTool.TEXT
+                                        tab == "Shapes" -> OverlayTool.SHAPES
+                                        else -> null
+                                    },
+                                    selectedShape = selectedShape?.id.takeIf { tab == "Shapes" },
+                                    onSelect = { layer ->
+                                        finishSlider()
+                                        when (layer) {
+                                            is PhotoTextOverlay -> selectedTextId = layer.id
+                                            is PhotoShapeOverlay -> selectedShapeId = layer.id
                                         }
                                     },
+                                    onChange = { layer -> edit = edit.putOverlay(layer) },
                                     onGestureFinished = ::recordHistory
                                 )
                             }
@@ -362,7 +379,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             TextButton(enabled=redo.isNotEmpty(),onClick={ finishSlider(); if (redo.isNotEmpty()) { undo.add(edit); edit=redo.removeAt(redo.lastIndex) } }) { Text("Redo") }
         }
         LazyRow(modifier = Modifier.semantics { contentDescription = "Editing tools" },
-            contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Blur","Text")) { t -> FilterChip(selected=tab==t,onClick={selectTool(t)},label={Text(t)}) } }
+            contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Blur","Text","Shapes")) { t -> FilterChip(selected=tab==t,onClick={selectTool(t)},label={Text(if (t == "Shapes") stringResource(R.string.photo_shapes) else t)}) } }
         Column(Modifier.fillMaxWidth().heightIn(max=215.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
             when(tab) {
                 "Crop" -> {
@@ -465,12 +482,48 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                         TextButton(enabled = !busy, onClick = { selectTool("") }) { Text("Done") }
                     }
                 }
+                "Shapes" -> PhotoShapeControls(
+                    shapes = edit.shapeOverlays,
+                    selected = selectedShape,
+                    enabled = !busy,
+                    onAdd = { shape ->
+                        finishSlider()
+                        val id = nextOverlayId++
+                        val dx = edit.right - edit.left
+                        val dy = edit.bottom - edit.top
+                        val center = if (previewSize.width == 0 || previewSize.height == 0) .5f to .5f else
+                            viewport.imagePoint(Offset(previewSize.width / 2f, previewSize.height / 2f), previewSize)
+                        val offset = (edit.shapeOverlays.size % 5) * .045f / viewport.scale
+                        val placement = PhotoOverlayTransform(
+                            edit.left + dx * (center.first + offset).coerceIn(0f, 1f),
+                            edit.top + dy * (center.second - offset).coerceIn(0f, 1f),
+                            .28f * minOf(dx, dy)
+                        )
+                        change(edit.putOverlay(PhotoShapeOverlay(id, shape, placement)))
+                        selectedShapeId = id
+                    },
+                    onSelect = { id -> finishSlider(); selectedShapeId = id },
+                    onDelete = {
+                        finishSlider()
+                        change(edit.copy(shapeOverlays = edit.shapeOverlays.filterNot { it.id == selectedShape?.id }))
+                        selectedShapeId = null
+                    },
+                    onColor = { fill ->
+                        finishSlider()
+                        selectedShape?.let { change(edit.putOverlay(it.copy(fill = fill))) }
+                    },
+                    onCustomColor = { shapeColorTarget = selectedShape?.id },
+                    onOpacity = { opacity ->
+                        selectedShape?.let { sliderEdit(edit.putOverlay(it.copy(opacity = opacity))) }
+                    },
+                    onOpacityFinished = ::finishSlider
+                )
                 "Text" -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(selectedText?.text.orEmpty(), { text -> updateText { it.copy(text = text) } },
                             label = { Text("Text") }, modifier = Modifier.weight(1f))
                         IconButton(onClick = {
-                            val id = nextTextId++
+                            val id = nextOverlayId++
                             val offset = (edit.textOverlays.size % 5) * .07f
                             val overlay = PhotoTextOverlay(id, placement = PhotoTextPlacement(x = .5f + offset / 2, y = .8f - offset))
                             change(edit.putOverlay(overlay))
@@ -516,6 +569,16 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         }
     }
 
+    edit.shapeOverlays.firstOrNull { it.id == shapeColorTarget }?.let { shape ->
+        MediaColorDialog(
+            initial = shape.fill, onClose = { shapeColorTarget = null },
+            title = stringResource(R.string.photo_shape_custom_color)
+        ) { fill ->
+            finishSlider()
+            change(edit.putOverlay(shape.copy(fill = fill)))
+            shapeColorTarget = null
+        }
+    }
     textColour?.let { target ->
         val foreground = target == "Text color"
         val current = textPlacement
@@ -535,47 +598,60 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})
 }
 
+internal enum class OverlayTool { TEXT, SHAPES }
+
 @Composable
-internal fun EditablePhotoText(
-    edit: PhotoEdit, width: Int, height: Int, editable: Boolean,
-    onSelect: (Long) -> Unit, onChange: (Long, PhotoTextPlacement) -> Unit, onGestureFinished: (PhotoEdit) -> Unit
+internal fun EditablePhotoOverlays(
+    edit: PhotoEdit, width: Int, height: Int, editable: OverlayTool?,
+    selectedShape: Long? = null, onSelect: (PhotoOverlay) -> Unit, onChange: (PhotoOverlay) -> Unit,
+    onGestureFinished: (PhotoEdit) -> Unit
 ) {
-    val layouts = remember(edit.textOverlays, width, height) {
-        edit.textOverlays.filter { it.text.isNotBlank() }.map {
-            it to PhotoTextLayout(it.text, it.placement, width.toFloat(), height.toFloat())
-        }
+    val layouts = remember(edit.textOverlays, edit.shapeOverlays, edit.left, edit.top, edit.right, edit.bottom, width, height) {
+        edit.overlayLayouts(width.toFloat(), height.toFloat())
     }
     val currentEdit by rememberUpdatedState(edit)
     val currentLayouts by rememberUpdatedState(layouts)
-    val selectText by rememberUpdatedState(onSelect)
-    val changeText by rememberUpdatedState(onChange)
+    val selectLayer by rememberUpdatedState(onSelect)
+    val changeLayer by rememberUpdatedState(onChange)
     val finishGesture by rememberUpdatedState(onGestureFinished)
-    val gestures = if (editable) Modifier.pointerInput(width, height) {
+    val accent = MaterialTheme.colorScheme.primary.toArgb()
+    val gestures = if (editable != null) Modifier.pointerInput(width, height, editable) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            val touched = currentLayouts.lastOrNull { (_, layout) ->
-                layout.hit(down.position.x * width / size.width, down.position.y * height / size.height)
+            val touched = currentLayouts.lastOrNull { (layer, layout) ->
+                val eligible = when (editable) {
+                    OverlayTool.TEXT -> layer is PhotoTextOverlay
+                    OverlayTool.SHAPES -> layer is PhotoShapeOverlay
+                }
+                eligible && layout.hit(down.position.x * width / size.width, down.position.y * height / size.height)
             }?.first ?: return@awaitEachGesture
             down.consume()
             val initial = currentEdit
-            selectText(touched.id)
-            var placement = touched.placement
+            selectLayer(touched)
+            val cropWidth = if (touched is PhotoShapeOverlay) initial.right - initial.left else 1f
+            val cropHeight = if (touched is PhotoShapeOverlay) initial.bottom - initial.top else 1f
+            val minSize = MinimumPhotoTextSize * minOf(cropWidth, cropHeight)
+            val maxSize = if (touched is PhotoShapeOverlay) 2f else MaximumPhotoTextSize
+            var transform = touched.transform
             try {
                 while (true) {
                     val event = awaitPointerEvent()
                     if (event.changes.none { it.pressed } || event.changes.any { it.isConsumed }) break
                     val pan = event.calculatePan()
-                    placement = placement.copy(
-                        x = (placement.x + pan.x / size.width).coerceIn(0f, 1f),
-                        y = (placement.y + pan.y / size.height).coerceIn(0f, 1f),
-                        size = (placement.size * event.calculateZoom()).coerceIn(MinimumPhotoTextSize, MaximumPhotoTextSize),
-                        angle = (placement.angle + event.calculateRotation()).mod(360f)
+                    val updated = transform.copy(
+                        x = (transform.x + pan.x / size.width * cropWidth).coerceIn(0f, 1f),
+                        y = (transform.y + pan.y / size.height * cropHeight).coerceIn(0f, 1f),
+                        size = (transform.size * event.calculateZoom()).coerceIn(minSize, maxSize),
+                        angle = (transform.angle + event.calculateRotation()).mod(360f)
                     )
-                    changeText(touched.id, placement)
+                    if (updated != transform) {
+                        transform = updated
+                        changeLayer(touched.withTransform(transform))
+                    }
                     event.changes.forEach { it.consume() }
                 }
             } finally {
-                if (placement != touched.placement) finishGesture(initial)
+                if (transform != touched.transform) finishGesture(initial)
             }
         }
     } else Modifier
@@ -585,6 +661,10 @@ internal fun EditablePhotoText(
             canvas.save()
             canvas.scale(size.width / width, size.height / height)
             layouts.forEach { (_, layout) -> layout.draw(canvas) }
+            if (selectedShape != null) {
+                val layout = layouts.firstOrNull { (layer, _) -> layer.id == selectedShape && layer is PhotoShapeOverlay }?.second
+                (layout as? PhotoShapeLayout)?.drawSelection(canvas, accent)
+            }
             canvas.restore()
         }
     }

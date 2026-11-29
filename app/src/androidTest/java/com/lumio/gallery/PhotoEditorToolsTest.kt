@@ -25,7 +25,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumio.gallery.data.*
 import com.lumio.gallery.ui.GalleryViewModel
-import com.lumio.gallery.ui.screens.EditablePhotoText
+import com.lumio.gallery.ui.screens.EditablePhotoOverlays
+import com.lumio.gallery.ui.screens.OverlayTool
 import com.lumio.gallery.ui.screens.PhotoEditorScreen
 import com.lumio.gallery.ui.screens.PhotoFontSizeSlider
 import org.junit.Assert.*
@@ -304,8 +305,10 @@ class PhotoEditorToolsTest {
                     PhotoFontSizeSlider(current.placement.size, (current.placement.size * 240).toInt(),
                         160.dp, true, Modifier, { size -> change(current.id, current.placement.copy(size = size)) }, {})
                     Box(Modifier.size(240.dp).testTag("text area")) {
-                        EditablePhotoText(edit.value, 240, 240, true,
-                            { selected.value = it }, ::change, {})
+                        EditablePhotoOverlays(edit.value, 240, 240, OverlayTool.TEXT,
+                            onSelect = { selected.value = it.id },
+                            onChange = { edit.value = edit.value.putOverlay(it) },
+                            onGestureFinished = {})
                     }
                 }
             }

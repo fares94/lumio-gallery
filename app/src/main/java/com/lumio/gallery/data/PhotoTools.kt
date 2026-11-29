@@ -20,17 +20,38 @@ import java.io.OutputStream
 import kotlin.math.roundToInt
 
 data class InkStroke(val points: List<Pair<Float, Float>>, val color: Int, val width: Float, val erase: Boolean = false)
-data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val textOverlays: List<PhotoTextOverlay> = emptyList(), val blur: PhotoBlur = PhotoBlur(), val straighten: Float = 0f)
+data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val textOverlays: List<PhotoTextOverlay> = emptyList(), val blur: PhotoBlur = PhotoBlur(), val straighten: Float = 0f, val shapeOverlays: List<PhotoShapeOverlay> = emptyList())
 
 internal fun PhotoEdit.resetAdjustments() = copy(brightness = 0f, contrast = 1f, saturation = 1f)
 
-data class PhotoTextOverlay(val id: Long, val text: String = "", val placement: PhotoTextPlacement = PhotoTextPlacement())
+data class PhotoTextOverlay(
+    override val id: Long, val text: String = "", val placement: PhotoTextPlacement = PhotoTextPlacement()
+) : PhotoOverlay {
+    override val transform get() = PhotoOverlayTransform(placement.x, placement.y, placement.size, placement.angle)
+    override fun withTransform(value: PhotoOverlayTransform) = copy(
+        placement = placement.copy(x = value.x, y = value.y, size = value.size, angle = value.angle)
+    )
+}
 
-internal fun PhotoEdit.putOverlay(overlay: PhotoTextOverlay): PhotoEdit = copy(
-    textOverlays = if (textOverlays.any { it.id == overlay.id }) {
-        textOverlays.map { if (it.id == overlay.id) overlay else it }
-    } else textOverlays + overlay
-)
+private fun <T : PhotoOverlay> List<T>.upsert(overlay: T): List<T> =
+    if (any { it.id == overlay.id }) map { if (it.id == overlay.id) overlay else it } else this + overlay
+
+internal fun PhotoEdit.putOverlay(overlay: PhotoOverlay): PhotoEdit = when (overlay) {
+    is PhotoTextOverlay -> copy(textOverlays = textOverlays.upsert(overlay))
+    is PhotoShapeOverlay -> copy(shapeOverlays = shapeOverlays.upsert(overlay))
+}
+
+internal fun PhotoEdit.overlayLayouts(width: Float, height: Float): List<Pair<PhotoOverlay, PhotoOverlayLayout>> {
+    // Both tools allocate IDs from the same sequence. Replacements and transforms keep their original ID.
+    val text = textOverlays.filter { it.text.isNotBlank() }
+    val ordered = if (shapeOverlays.isEmpty()) text else (text + shapeOverlays).sortedBy { it.id }
+    return ordered.map { overlay ->
+        overlay to when (overlay) {
+            is PhotoTextOverlay -> PhotoTextLayout(overlay.text, overlay.placement, width, height)
+            is PhotoShapeOverlay -> PhotoShapeLayout(overlay, width, height, this)
+        }
+    }
+}
 
 data class PhotoTextPlacement(
     val x: Float = .5f,
@@ -52,7 +73,7 @@ enum class PhotoTextAlignment(val label: String) { LEFT("Left"), CENTER("Center"
 internal const val MinimumPhotoTextSize = .015f
 internal const val MaximumPhotoTextSize = .5f
 
-internal class PhotoTextLayout(text: String, private val placement: PhotoTextPlacement, width: Float, height: Float) {
+internal class PhotoTextLayout(text: String, private val placement: PhotoTextPlacement, width: Float, height: Float) : PhotoOverlayLayout {
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = placement.foreground
         textSize = (minOf(width, height) * placement.size).coerceAtLeast(1f)
@@ -94,13 +115,13 @@ internal class PhotoTextLayout(text: String, private val placement: PhotoTextPla
         bounds = RectF(left, top, left + boxWidth, top + boxHeight)
     }
 
-    fun hit(x: Float, y: Float): Boolean {
+    override fun hit(x: Float, y: Float): Boolean {
         val point = floatArrayOf(x, y)
         Matrix().apply { setRotate(-placement.angle, bounds.centerX(), bounds.centerY()) }.mapPoints(point)
         return bounds.contains(point[0], point[1])
     }
 
-    fun draw(canvas: Canvas) {
+    override fun draw(canvas: Canvas) {
         canvas.save()
         canvas.rotate(placement.angle, bounds.centerX(), bounds.centerY())
         canvas.drawRoundRect(bounds, padding, padding, background)
@@ -178,8 +199,8 @@ fun renderPhoto(source: Bitmap, e: PhotoEdit, includeInk: Boolean = true): Bitma
             val ink = renderPhotoInk(out.width, out.height, e.strokes)
             try { canvas.drawBitmap(ink, 0f, 0f, null) } finally { ink.recycle() }
         }
-        if (includeInk) e.textOverlays.filter { it.text.isNotBlank() }.forEach { overlay ->
-            PhotoTextLayout(overlay.text, overlay.placement, out.width.toFloat(), out.height.toFloat()).draw(canvas)
+        if (includeInk) e.overlayLayouts(out.width.toFloat(), out.height.toFloat()).forEach { (_, layout) ->
+            layout.draw(canvas)
         }
         return out
     } catch (failure: Throwable) {
@@ -243,6 +264,14 @@ private fun PhotoEdit.transformGeometry(
             val (x, y) = point(placement.x, placement.y)
             overlay.copy(placement = placement.copy(x = x, y = y,
                 angle = (if (rotateText) placement.angle + 90f else -placement.angle).mod(360f)))
+        },
+        shapeOverlays = shapeOverlays.map { shape ->
+            val (x, y) = point(shape.transform.x, shape.transform.y)
+            shape.copy(
+                transform = shape.transform.copy(x = x, y = y,
+                    angle = (if (rotateText) shape.transform.angle + 90f else -shape.transform.angle).mod(360f)),
+                mirrored = if (rotateText) shape.mirrored else !shape.mirrored
+            )
         }
     )
 }

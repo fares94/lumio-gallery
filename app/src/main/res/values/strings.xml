@@ -1,4 +1,20 @@
 <resources>
+    <string name="photo_shapes">Shapes</string>
+    <string name="photo_shape_star">Star</string>
+    <string name="photo_shape_cloud">Cloud</string>
+    <string name="photo_shape_square">Square</string>
+    <string name="photo_shape_rounded_rectangle">Rounded rectangle</string>
+    <string name="photo_shape_speech_bubble">Speech bubble</string>
+    <string name="photo_shape_circle">Circle</string>
+    <string name="photo_shape_white">White</string>
+    <string name="photo_shape_yellow">Yellow</string>
+    <string name="photo_shape_light_blue">Light blue</string>
+    <string name="photo_shape_light_green">Light green</string>
+    <string name="photo_shape_custom_color">Custom shape color</string>
+    <string name="photo_shape_layer">%1$d · %2$s</string>
+    <string name="photo_shape_delete">Delete shape</string>
+    <string name="photo_shape_opacity">Shape opacity</string>
+    <string name="photo_shape_opacity_percent">Shape opacity %1$d%%</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_light">Light mode</string>
     <string name="settings_dark">Dark mode</string>

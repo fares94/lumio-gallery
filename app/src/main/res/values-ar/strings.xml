@@ -1,4 +1,20 @@
 <resources>
+    <string name="photo_shapes">الأشكال</string>
+    <string name="photo_shape_star">نجمة</string>
+    <string name="photo_shape_cloud">سحابة</string>
+    <string name="photo_shape_square">مربع</string>
+    <string name="photo_shape_rounded_rectangle">مستطيل مستدير</string>
+    <string name="photo_shape_speech_bubble">فقاعة كلام</string>
+    <string name="photo_shape_circle">دائرة</string>
+    <string name="photo_shape_white">أبيض</string>
+    <string name="photo_shape_yellow">أصفر</string>
+    <string name="photo_shape_light_blue">أزرق فاتح</string>
+    <string name="photo_shape_light_green">أخضر فاتح</string>
+    <string name="photo_shape_custom_color">لون شكل مخصص</string>
+    <string name="photo_shape_layer">%1$d · %2$s</string>
+    <string name="photo_shape_delete">حذف الشكل</string>
+    <string name="photo_shape_opacity">شفافية الشكل</string>
+    <string name="photo_shape_opacity_percent">شفافية الشكل %1$d%%</string>
     <string name="settings_appearance">المظهر</string>
     <string name="settings_light">الوضع الفاتح</string>
     <string name="settings_dark">الوضع الداكن</string>
