@@ -6,10 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -26,6 +26,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumio.gallery.data.Prefs
+import com.lumio.gallery.ui.BottomNav
 import com.lumio.gallery.ui.screens.MenuPopup
 import com.lumio.gallery.ui.screens.SettingsScreen
 import com.lumio.gallery.ui.theme.Appearance
@@ -114,9 +115,8 @@ class MenuSettingsTest {
         }
         for (dark in listOf(false, true)) {
             val blue = resolveColorScheme(context, ThemeColor.BLUE, dark)
-            val standard = if (dark) darkColorScheme() else lightColorScheme()
-            assertEquals(standard.primary, blue.primary)
-            assertEquals(standard.surface, blue.surface)
+            assertEquals(if (dark) Color(0xffabc6ff) else Color(0xff1e6bff), blue.primary)
+            assertTrue(blue.primary.blue > blue.primary.red)
             val dynamic = resolveColorScheme(context, ThemeColor.DYNAMIC, dark)
             val expected = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) blue
                 else if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -139,6 +139,58 @@ class MenuSettingsTest {
                         contrast(foreground, background) >= 4.5f)
                 }
             }
+        }
+    }
+
+    @Test fun blueSwatchUsesItsOwnPaletteWhileOtherThemesAreActive() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = Prefs(ctx)
+        val oldTheme = prefs.themeColor
+        val oldMode = prefs.appearanceMode
+        try {
+            Appearance.setColor(ctx, ThemeColor.RED)
+            compose.setContent { LumioTheme { SettingsScreen {} } }
+            for (dark in listOf(false, true)) {
+                compose.runOnIdle { Appearance.set(ctx, if (dark) "dark" else "light") }
+                compose.onNodeWithText("Theme Color").performScrollTo().performClick()
+                val image = compose.onNodeWithTag("theme-swatch-BLUE", useUnmergedTree = true).captureToImage().toPixelMap()
+                assertEquals(resolveColorScheme(ctx, ThemeColor.BLUE, dark).primary.toArgb(), image[image.width / 2, image.height / 2].toArgb())
+                compose.onNodeWithText("Close").performClick()
+            }
+        } finally {
+            prefs.themeColor = oldTheme
+            prefs.appearanceMode = oldMode
+            Appearance.load(ctx)
+        }
+    }
+
+    @Test fun blackNavigationUsesAVisibleIndicatorForEveryTabInBothModes() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = Prefs(ctx)
+        val oldTheme = prefs.themeColor
+        val oldMode = prefs.appearanceMode
+        val active = mutableStateOf("pictures")
+        val tabs = listOf("pictures", "albums", "collections", "menu")
+        try {
+            Appearance.setColor(ctx, ThemeColor.BLACK)
+            compose.setContent { LumioTheme { BottomNav(active.value, {}, {}) } }
+            for (dark in listOf(false, true)) {
+                compose.runOnIdle { Appearance.set(ctx, if (dark) "dark" else "light") }
+                val scheme = resolveColorScheme(ctx, ThemeColor.BLACK, dark)
+                for (tab in tabs) {
+                    compose.runOnIdle { active.value = tab }
+                    fun containsIndicator(route: String): Boolean {
+                        val image = compose.onNodeWithTag("bottom-nav-$route").captureToImage().toPixelMap()
+                        return image[image.width / 3, image.height / 4].toArgb() == scheme.secondary.toArgb()
+                    }
+                    assertTrue("Missing indicator for $tab", containsIndicator(tab))
+                    assertFalse(containsIndicator(tabs.first { it != tab }))
+                }
+            }
+        } finally {
+            prefs.themeColor = oldTheme
+            prefs.appearanceMode = oldMode
+            Appearance.load(ctx)
         }
     }
 

@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.lumio.gallery.R
 import androidx.compose.ui.unit.IntOffset
@@ -234,7 +235,7 @@ private fun ThemeColorDialog(onDismiss: () -> Unit, onSelect: (ThemeColor) -> Un
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(selected, onClick = null)
-                            ThemeSwatch(palette.primary)
+                            ThemeSwatch(palette.primary, Modifier.testTag("theme-swatch-${theme.name}"))
                             Column {
                                 Text(labels[index])
                                 if (theme == ThemeColor.DYNAMIC && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -251,9 +252,9 @@ private fun ThemeColorDialog(onDismiss: () -> Unit, onSelect: (ThemeColor) -> Un
 }
 
 @Composable
-private fun ThemeSwatch(color: Color) {
+private fun ThemeSwatch(color: Color, modifier: Modifier = Modifier) {
     Box(
-        Modifier.size(22.dp).background(color, CircleShape)
+        modifier.size(22.dp).background(color, CircleShape)
             .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
     )
 }

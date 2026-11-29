@@ -80,10 +80,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.LocalContentColor
+import com.lumio.gallery.ui.theme.Appearance
+import com.lumio.gallery.ui.theme.ThemeColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -438,6 +442,8 @@ private val TABS = listOf(
 
 @Composable
 fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val monochrome = Appearance.color == ThemeColor.BLACK
     Surface(
         modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
         shape = RoundedCornerShape(34.dp),
@@ -449,17 +455,20 @@ fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit) 
             (TABS + Tab("menu", "Menu", Icons.Outlined.Menu)).forEach { t ->
                 val sel = current == t.route
                 val bg by animateColorAsState(
-                    if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    if (!sel) Color.Transparent else if (monochrome) colors.secondary else colors.secondaryContainer,
                     label = "tabBg"
                 )
                 Column(
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(28.dp)).background(bg)
+                    modifier = Modifier.weight(1f).testTag("bottom-nav-${t.route}").clip(RoundedCornerShape(28.dp)).background(bg)
                         .clickable { if (t.route == "menu") onMenu() else onSelect(t.route) }.padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(t.icon, contentDescription = t.label)
+                    val foreground = if (!monochrome) LocalContentColor.current
+                        else if (sel) colors.onSecondary else colors.onSurfaceVariant
+                    Icon(t.icon, contentDescription = t.label, tint = foreground)
                     Text(
                         t.label, fontSize = 11.sp, maxLines = 1,
+                        color = if (monochrome) foreground else Color.Unspecified,
                         fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.Bold else null
                     )
                 }

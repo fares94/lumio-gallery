@@ -47,6 +47,8 @@ import com.lumio.gallery.ui.screens.TrashScreen
 import com.lumio.gallery.ui.screens.ViewerScreen
 import com.lumio.gallery.ui.screens.SearchScreen
 import com.lumio.gallery.ui.screens.PeopleScreen
+import com.lumio.gallery.ui.theme.Appearance
+import com.lumio.gallery.ui.theme.ThemeColor
 
 private val TAB_ROUTES = setOf("pictures", "albums", "collections")
 
@@ -158,7 +160,8 @@ fun GalleryApp(vm: GalleryViewModel) {
                 ) {
                     Box {
                         var menuOpen by remember { mutableStateOf(false) }
-                        BottomNav(route, onSelect = { destination ->
+                        val active = if (menuOpen && Appearance.color == ThemeColor.BLACK) "menu" else route
+                        BottomNav(active, onSelect = { destination ->
                             nav.navigate(destination) {
                                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                 launchSingleTop = true

@@ -57,6 +57,11 @@ private data class Palette(val primary: Accent, val secondary: Accent, val terti
 }
 
 private val palettes = mapOf(
+    ThemeColor.BLUE to Palette(
+        Accent(0x001747, 0x002b72, 0x00409f, 0x1e6bff, 0xabc6ff, 0xdbe6ff),
+        Accent(0x121b30, 0x263149, 0x3c4760, 0x535f78, 0xbbc7e3, 0xd7e3ff),
+        Accent(0x071d37, 0x1c324d, 0x334964, 0x4a607d, 0xb2c8e9, 0xd2e4ff), 0x627ca6
+    ),
     ThemeColor.GREEN to Palette(
         Accent(0x092100, 0x173807, 0x29501a, 0x41672f, 0xacd492, 0xc8f1ad),
         Accent(0x151e10, 0x293423, 0x3f4b38, 0x58644e, 0xbecbb1, 0xdae7cc),
@@ -84,14 +89,12 @@ private val palettes = mapOf(
     )
 )
 
-private val blueLight = lightColorScheme()
-private val blueDark = darkColorScheme()
 private val fixedSchemes = palettes.mapValues { (_, palette) -> palette.scheme(false) to palette.scheme(true) }
 
 internal fun resolveColorScheme(context: Context, theme: ThemeColor, dark: Boolean): ColorScheme {
     if (theme == ThemeColor.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         return if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }
-    val fixed = fixedSchemes[theme] ?: return if (dark) blueDark else blueLight
+    val fixed = fixedSchemes[if (theme == ThemeColor.DYNAMIC) ThemeColor.BLUE else theme]!!
     return if (dark) fixed.second else fixed.first
 }
