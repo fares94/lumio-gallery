@@ -12,7 +12,7 @@ internal fun migrateEncryptedIndex(db: SQLiteDatabase, encryption: IndexEncrypti
         db.update("records", ContentValues().apply {
             put("k", key)
             put("uri", encryption.lookup("uri", uri))
-            // The old text column mixed OCR and visual terms. Rebuild only the visual terms.
+            // Drop legacy search text and regenerate visual labels.
             put("words", byteArrayOf())
             if (!row.isNull(3)) put("hash", encryption.encode("hash", encodeLong(row.getLong(3))))
             val exact = row.getString(4)

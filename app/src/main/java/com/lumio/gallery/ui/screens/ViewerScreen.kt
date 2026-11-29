@@ -651,9 +651,22 @@ private fun VideoPage(
     var position by remember(item.uri){mutableStateOf(0L)}
     var duration by remember(item.uri){mutableStateOf(item.durationMs.coerceAtLeast(1L))}
     var firstFrame by remember(exo) { mutableStateOf(false) }
+    val currentPage by rememberUpdatedState(active)
     DisposableEffect(exo) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() { firstFrame = true }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (!currentPage || !events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_TIMELINE_CHANGED
+                    )) return
+                playing = player.isPlaying
+                position = player.currentPosition
+                duration = player.duration.takeIf { it > 0 } ?: item.durationMs.coerceAtLeast(1L)
+            }
         }
         exo.addListener(listener)
         onDispose { exo.removeListener(listener); exo.release() }
@@ -674,7 +687,13 @@ private fun VideoPage(
         exo.pause()
     }
     DisposableEffect(active,exo){val callback:()->Unit={exo.volume=1f;muted=false};if(active)VideoPlaybackKeys.unmute=callback;onDispose{if(VideoPlaybackKeys.unmute===callback)VideoPlaybackKeys.unmute=null}}
-    LaunchedEffect(exo,active){while(active){playing=exo.isPlaying;position=exo.currentPosition;duration=exo.duration.takeIf{it>0}?:item.durationMs.coerceAtLeast(1);delay(200)}}
+    LaunchedEffect(exo, active, playing) {
+        if (!active || !playing) return@LaunchedEffect
+        while (exo.isPlaying) {
+            delay(200)
+            if (exo.isPlaying) position = exo.currentPosition
+        }
+    }
     val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
         ZoomVideo(exo, active, keepScreenOn, allowZoom, onTap, onZoomed, thumbnail.takeUnless { firstFrame })

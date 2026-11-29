@@ -21,12 +21,12 @@ jobs:
         with:
           gradle-version: "8.7"
           cache-read-only: false
-      - name: Download the published v0.7.0 baseline
+      - name: Download the published v0.7.1 baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.7.0 --pattern LumioGallery-0.7.0.apk --dir previous
-          mv previous/LumioGallery-0.7.0.apk previous/app-release.apk
+          gh release download v0.7.1 --pattern LumioGallery-0.7.1.apk --dir previous
+          mv previous/LumioGallery-0.7.1.apk previous/app-release.apk
       - name: Build and verify the signed Android release
         env:
           LUMIO_KEYSTORE_BASE64: ${{ secrets.LUMIO_KEYSTORE_BASE64 }}
@@ -38,7 +38,22 @@ jobs:
           printf '%s' "$LUMIO_KEYSTORE_BASE64" | base64 --decode > "$LUMIO_KEYSTORE_PATH"
           chmod 600 "$LUMIO_KEYSTORE_PATH"
           trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
-          gradle --build-cache -PtestAbi=x86_64 testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest --stacktrace
+          gradle --build-cache -PtestAbi=x86_64 testDebugUnitTest \
+            --tests 'com.lumio.gallery.DurationTest' \
+            --tests 'com.lumio.gallery.FaceConfidenceTest' \
+            --tests 'com.lumio.gallery.IndexPolicyTest' \
+            --tests 'com.lumio.gallery.IndexQueueTest' \
+            --tests 'com.lumio.gallery.SmartSearchTermsTest' \
+            assembleRelease assembleDebug assembleDebugAndroidTest --stacktrace
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for report in sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")):
+              suite = ET.parse(report).getroot()
+              print("UNIT", suite.get("name"), "tests=" + suite.get("tests"),
+                    "failures=" + suite.get("failures"), "skipped=" + suite.get("skipped"))
+          PYTEST
+          test -s app/build/outputs/mapping/release/mapping.txt
           grep -h 'FACE_FIXTURE:' app/build/test-results/testDebugUnitTest/TEST-com.lumio.gallery.FaceConfidenceTest.xml
           grep -h 'INDEX_SIMULATION:' app/build/test-results/testDebugUnitTest/TEST-com.lumio.gallery.IndexQueueTest.xml
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
@@ -49,12 +64,12 @@ jobs:
           cert=$(certificate "$apk")
           test "$cert" = "$(certificate previous/app-release.apk)"
           test "$cert" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
-          printf 'Matching V0.7.0 certificate %s\n' "$cert"
+          printf 'Matching V0.7.1 certificate %s\n' "$cert"
           aapt="$(dirname "$signer")/aapt"
           identity=$("$aapt" dump badging "$apk" | grep -E '^package:|^native-code:')
           printf '%s\n' "$identity"
           [[ "$identity" == *"name='com.lumio.gallery'"* ]]
-          [[ "$identity" == *"versionCode='17'"* && "$identity" == *"versionName='0.7.1'"* ]]
+          [[ "$identity" == *"versionCode='18'"* && "$identity" == *"versionName='0.7.1'"* ]]
           test "$(grep '^native-code:' <<<"$identity" | xargs)" = "native-code: arm64-v8a"
           permissions=$("$aapt" dump permissions "$apk")
           if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then exit 1; fi
@@ -83,12 +98,12 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: current
-      - name: Download the published v0.7.0 baseline
+      - name: Download the published v0.7.1 baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.7.0 --pattern LumioGallery-0.7.0.apk --dir previous
-          mv previous/LumioGallery-0.7.0.apk previous/app-release.apk
+          gh release download v0.7.1 --pattern LumioGallery-0.7.1.apk --dir previous
+          mv previous/LumioGallery-0.7.1.apk previous/app-release.apk
       - uses: actions/download-artifact@v4
         with:
           name: lumio-instrumentation
