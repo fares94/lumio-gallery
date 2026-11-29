@@ -106,6 +106,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   read_setting 'Dynamic Color' >/dev/null
   tap_setting 'Theme Color'
   tap_setting 'Purple'
+  read_setting 'Start videos muted' checked >/dev/null
+  read_setting 'Purple' >/dev/null
   adb shell am force-stop com.lumio.gallery
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   open_settings

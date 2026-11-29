@@ -52,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.lumio.gallery.R
@@ -211,33 +213,40 @@ fun SettingsScreen(onBack: () -> Unit) {
 @Composable
 private fun ThemeColorDialog(onDismiss: () -> Unit, onSelect: (ThemeColor) -> Unit) {
     val dark = useDarkColors(Appearance.mode, isSystemInDarkTheme())
+    val direction = LocalLayoutDirection.current
+    val title = stringResource(R.string.theme_color_title)
+    val labels = ThemeColor.entries.map { stringResource(it.label) }
+    val fallback = stringResource(R.string.theme_color_dynamic_fallback)
+    val close = stringResource(R.string.theme_color_close)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.theme_color_title)) },
+        title = { Text(title) },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 370.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
-                ThemeColor.entries.forEach { theme ->
-                    val selected = theme == Appearance.color
-                    val palette = colorSchemeFor(theme, dark)
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .selectable(selected, role = Role.RadioButton) { onSelect(theme) },
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected, onClick = null)
-                        ThemeSwatch(palette.primary)
-                        Column {
-                            Text(stringResource(theme.label))
-                            if (theme == ThemeColor.DYNAMIC && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                                Text(stringResource(R.string.theme_color_dynamic_fallback), style = MaterialTheme.typography.bodySmall)
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 370.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
+                    ThemeColor.entries.forEachIndexed { index, theme ->
+                        val selected = theme == Appearance.color
+                        val palette = colorSchemeFor(theme, dark)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .selectable(selected, role = Role.RadioButton) { onSelect(theme) },
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected, onClick = null)
+                            ThemeSwatch(palette.primary)
+                            Column {
+                                Text(labels[index])
+                                if (theme == ThemeColor.DYNAMIC && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                                    Text(fallback, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.theme_color_close)) } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(close) } }
     )
 }
 
