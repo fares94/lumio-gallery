@@ -40,7 +40,8 @@ internal fun recognizeStroke(input: List<StrokePoint>, minSize: Double): FittedS
         val arrow = fitArrow(corners) ?: fitArrow(corners.asReversed())
         if (arrow != null) return arrow
     }
-    if (length < diameter * 1.95 || gap > minOf(diameter * .24, length * .105)) return null
+    val perimeter = length + gap
+    if (perimeter < diameter * 1.95 || gap > minOf(diameter * .24, perimeter * .10)) return null
     val closed = resample(samples + samples.first()).dropLast(1)
     val first = closed.indices.maxBy { (closed[it] - closed.first()).length() }
     val opposite = closed.indices.maxBy { (closed[it] - closed[first]).length() }
