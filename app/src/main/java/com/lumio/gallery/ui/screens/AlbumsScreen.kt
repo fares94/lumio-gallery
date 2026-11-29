@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -50,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,6 +71,7 @@ import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.TabHeader
 import com.lumio.gallery.ui.AlphabeticalMenu
 import com.lumio.gallery.ui.pinchColumns
+import com.lumio.gallery.ui.rememberExpandableHeader
 import com.lumio.gallery.ui.scopeItems
 
 private data class AlbumEntry(
@@ -172,16 +175,18 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSelectionChange(false) } }
     BackHandler(selecting) { selecting = false; selected = emptySet() }
     val aspect = if (cols == 1) 1.8f else 0.8f
+    val grid = rememberLazyGridState()
+    val (headerExpanded, headerScroll) = rememberExpandableHeader(grid, !selecting)
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().nestedScroll(headerScroll)) {
         val albumCount = "${essentials.size + others.size} albums"
-        if (selecting) {
-            TabHeader("${selected.size} selected", albumCount, trailing = {
-                TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("Cancel") }
-                TextButton(enabled = selected.isNotEmpty(), onClick = { name = ""; dialog = "group"; selecting = false }) { Text("Group") }
-            })
-        } else {
-            TabHeader("Albums", albumCount, onSearch, onAdd = { create = true }, menu = { dismiss ->
+        TabHeader(
+            if (selecting) "${selected.size} selected" else "Albums",
+            albumCount,
+            onSearch = onSearch.takeUnless { selecting },
+            onAdd = if (selecting) null else { { create = true } },
+            expanded = headerExpanded,
+            menu = if (selecting) null else { dismiss ->
                 AlphabeticalMenu(listOf(
                     "Delete duplicates" to { onOpen("duplicates") },
                     "Hide albums" to { selected = hidden; dialog = "hide" },
@@ -189,13 +194,22 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
                     "Select" to { selecting = true; selected = emptySet(); expanded = true },
                     "Sort" to { dialog = "sort" }
                 ), dismiss)
-            })
-        }
+            },
+            trailing = {
+                if (selecting) {
+                    TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("Cancel") }
+                    TextButton(enabled = selected.isNotEmpty(), onClick = {
+                        name = ""; dialog = "group"; selecting = false
+                    }) { Text("Group") }
+                }
+            }
+        )
         if (all.isEmpty()) {
             EmptyState("No photos found")
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(cols),
+                state = grid,
                 modifier = Modifier.fillMaxSize().pinchColumns(cols, 1, 4) {
                     cols = it
                     vm.setColumns("albums", it)

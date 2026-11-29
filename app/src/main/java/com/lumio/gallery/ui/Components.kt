@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.offset
@@ -281,11 +282,11 @@ fun MediaGrid(
     groupByDate: Boolean = true,
     onDragSelect: ((Set<Long>) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
-    badge: (MediaItem) -> String? = { null }
+    badge: (MediaItem) -> String? = { null },
+    state: LazyGridState = rememberLazyGridState()
 ) {
     var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
     val groups = remember(items,groupByDate) { if(groupByDate) items.groupBy { dayOf(it.dateMs) } else mapOf(java.time.LocalDate.now() to items) }
-    val state = rememberLazyGridState()
     val dragSelect by rememberUpdatedState(onDragSelect)
     val scrollDirection by rememberUpdatedState(onScrollDirection)
     val displayedIds = remember(groups) { groups.values.flatMap { group -> group.map { it.id } } }

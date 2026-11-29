@@ -1,5 +1,7 @@
 package com.lumio.gallery.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,12 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** One shared spec for every header in the app. Change values here only. */
 object HeaderSpec {
-    val Height = 80.dp          // same height on every screen
+    val Height = 80.dp
     val StartPadding = 20.dp    // title left edge
     val EndPadding = 4.dp       // right edge of the last action
     val ActionSize = 48.dp      // touch target of every action
@@ -50,11 +54,16 @@ fun TabHeader(
     onBack: (() -> Unit)? = null,
     onAdd: (() -> Unit)? = null,
     menu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
+    expanded: Boolean = false,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
+    val extra = (LocalConfiguration.current.screenHeightDp * .19f).coerceIn(56f, 132f).dp
+    val reach by animateDpAsState(if (expanded) extra else 0.dp, label = "header height")
+    val titleProgress by animateFloatAsState(if (expanded) 1f else 0f, label = "header title")
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(top = reach)
             .height(HeaderSpec.Height)
             .padding(
                 start = if (onBack == null) HeaderSpec.StartPadding else 4.dp,
@@ -71,7 +80,7 @@ fun TabHeader(
         ) {
             Text(
                 title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = lerp(MaterialTheme.typography.headlineSmall, MaterialTheme.typography.headlineLarge, titleProgress),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

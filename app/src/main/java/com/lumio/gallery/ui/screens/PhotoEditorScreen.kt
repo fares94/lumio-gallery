@@ -29,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -127,9 +131,38 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var inkWidth by remember { mutableFloatStateOf(.018f) }
     var opacity by remember { mutableFloatStateOf(1f) }
     var erasing by remember { mutableStateOf(false) }
-    var active by remember { mutableStateOf<List<Pair<Float,Float>>>(emptyList()) }
+    var active by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    var viewport by remember(edit.rotation, edit.mirror, edit.left, edit.top, edit.right, edit.bottom) {
+        mutableStateOf(PhotoViewport())
+    }
+    val zoomEnabled = (tab == "Draw" || tab == "Blur") && !busy
+    var selectedTextId by remember { mutableStateOf<Long?>(null) }
+    var nextTextId by remember { mutableLongStateOf(0) }
+    val selectedText = edit.textOverlays.firstOrNull { it.id == selectedTextId } ?: edit.textOverlays.lastOrNull()
+    val textPlacement = selectedText?.placement ?: PhotoTextPlacement()
+    fun updateText(undoable: Boolean = true, update: (PhotoTextOverlay) -> PhotoTextOverlay) {
+        val current = edit.textOverlays.firstOrNull { it.id == selectedTextId }
+            ?: edit.textOverlays.lastOrNull() ?: PhotoTextOverlay(nextTextId++)
+        val next = update(current)
+        val result = edit.putOverlay(next)
+        selectedTextId = next.id
+        if (undoable) change(result) else sliderEdit(result)
+    }
+    fun blurStroke(points: List<Pair<Float, Float>>): PhotoBlurStroke = PhotoBlurStroke(
+        points.map { (x, y) -> (edit.left + x * (edit.right - edit.left)) to (edit.top + y * (edit.bottom - edit.top)) },
+        brushStrength, brushSize
+    )
+    val inputStroke by rememberUpdatedState<(List<Pair<Float, Float>>) -> Unit> { points ->
+        if (points.isNotEmpty()) {
+            if (tab == "Draw") {
+                change(edit.copy(strokes = edit.strokes + InkStroke(points, inkColor.copy(alpha = opacity).toArgb(), inkWidth, erasing)))
+            } else if (tab == "Blur" && brushMode && brushStrength > 0) {
+                change(edit.copy(blur = edit.blur.copy(strokes = edit.blur.strokes + blurStroke(points))))
+            }
+        }
+    }
     LaunchedEffect(item.uri) { try { source = withContext(Dispatchers.IO) { readBitmap(ctx,item.uri,900) } } catch (_: Exception) { message = "Unable to open image" } }
-    val imageEdit = edit.copy(text = "", textPlacement = PhotoTextPlacement(), strokes = emptyList(), blur = PhotoBlur())
+    val imageEdit = edit.copy(textOverlays = emptyList(), strokes = emptyList(), blur = PhotoBlur())
     val showingCrop = tab == "Crop"
     val displayEdit = if (showingCrop) imageEdit.copy(left = 0f, top = 0f, right = 1f, bottom = 1f, scale = 100) else imageEdit
     val preview by produceState<Bitmap?>(null, source, displayEdit) {
@@ -228,26 +261,61 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                 val w = minOf((maxWidth - textRail).coerceAtLeast(0.dp), maxHeight * ratio)
                 val h = w/ratio
                 Box(Modifier.fillMaxSize().absolutePadding(left = textRail), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(w, h).semantics { contentDescription = "Photo preview" }) {
-                        if (!showingCrop && (edit.blur.hasEdits || tab == "Blur")) {
-                            PhotoBlurPreview(b, edit, tab == "Blur" && brushMode && !busy, brushStrength, brushSize,
-                                tab == "Blur" && brushMode && showBrushSize) { stroke ->
-                                change(edit.copy(blur = edit.blur.copy(strokes = edit.blur.strokes + stroke)))
+                    val gesture = if (zoomEnabled) Modifier.paintOrZoom(tab,
+                        canPaint = tab == "Draw" || (brushMode && brushStrength > 0),
+                        current = { viewport }, onViewport = { viewport = it },
+                        onDraft = { active = it }, onStroke = { inputStroke(it) }
+                    ) else Modifier
+                    Box(Modifier.size(w, h).semantics { contentDescription = "Photo preview" }.clipToBounds()
+                        .onSizeChanged { viewport = viewport.copy(offset = limitZoomOffset(viewport.offset, viewport.scale, it)) }
+                        .then(gesture)) {
+                        Box(Modifier.fillMaxSize().graphicsLayer {
+                            if (zoomEnabled) {
+                                scaleX = viewport.scale
+                                scaleY = viewport.scale
+                                translationX = viewport.offset.x
+                                translationY = viewport.offset.y
                             }
-                        } else {
-                            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                        }
-                        inkLayer?.takeUnless { showingCrop }?.let {
-                            Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                        }
-                        if (tab == "Draw") Canvas(Modifier.fillMaxSize().pointerInput(inkColor,inkWidth,opacity,erasing) {
-                            detectDragGestures(onDragStart = { active = listOf((it.x/size.width).coerceIn(0f,1f) to (it.y/size.height).coerceIn(0f,1f)) }, onDrag = { p,_ -> p.consume(); active = active + ((p.position.x/size.width).coerceIn(0f,1f) to (p.position.y/size.height).coerceIn(0f,1f)) }, onDragEnd = { if (active.size > 1) change(edit.copy(strokes=edit.strokes+InkStroke(active,inkColor.copy(alpha=opacity).toArgb(),inkWidth,erasing))); active=emptyList() }, onDragCancel = { active=emptyList() })
-                        }) { active.zipWithNext().forEach { (a,b) -> drawLine(if (erasing) Color.Gray else inkColor.copy(alpha=opacity),Offset(a.first*size.width,a.second*size.height),Offset(b.first*size.width,b.second*size.height),inkWidth*minOf(size.width,size.height),cap=androidx.compose.ui.graphics.StrokeCap.Round) } }
-                        if (tab == "Crop") CropOverlay(edit) { change(it) }
-                        if (tab != "Crop" && edit.text.isNotBlank()) {
-                            EditablePhotoText(edit, b.width, b.height, tab == "Text" && !busy,
-                                onChange = { edit = edit.copy(textPlacement = it) },
-                                onGestureFinished = ::recordHistory)
+                        }) {
+                            if (!showingCrop && (edit.blur.hasEdits || tab == "Blur")) {
+                                val live = active.takeIf { tab == "Blur" && it.isNotEmpty() }
+                                PhotoBlurPreview(
+                                    b, edit, tab == "Blur" && brushMode && !busy, brushStrength, brushSize,
+                                    tab == "Blur" && brushMode && showBrushSize, live?.let(::blurStroke),
+                                    live?.lastOrNull()?.let { (x, y) -> Offset(x, y) }
+                                )
+                            } else {
+                                Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                            }
+                            inkLayer?.takeUnless { showingCrop }?.let {
+                                Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                            }
+                            if (tab == "Draw" && active.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
+                                val color = if (erasing) Color.Gray else inkColor.copy(alpha = opacity)
+                                val width = inkWidth * minOf(size.width, size.height)
+                                if (active.size == 1) {
+                                    val (x, y) = active.first()
+                                    drawCircle(color, width / 2, Offset(x * size.width, y * size.height))
+                                }
+                                active.zipWithNext().forEach { (a, b) ->
+                                    drawLine(color, Offset(a.first * size.width, a.second * size.height),
+                                        Offset(b.first * size.width, b.second * size.height), width,
+                                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                }
+                            }
+                            if (tab == "Crop") CropOverlay(edit) { change(it) }
+                            if (tab != "Crop" && edit.textOverlays.any { it.text.isNotBlank() }) {
+                                EditablePhotoText(
+                                    edit, b.width, b.height, tab == "Text" && !busy,
+                                    onSelect = { selectedTextId = it },
+                                    onChange = { id, placement ->
+                                        edit.textOverlays.firstOrNull { it.id == id }?.let {
+                                            edit = edit.putOverlay(it.copy(placement = placement))
+                                        }
+                                    },
+                                    onGestureFinished = ::recordHistory
+                                )
+                            }
                         }
                     }
                 }
@@ -259,10 +327,10 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                         portraitHeight * (edit.bottom - edit.top)
                     ).takeIf { it > 0 }?.times(edit.scale / 100f) ?: minOf(b.width, b.height).toFloat()
                     PhotoFontSizeSlider(
-                        value = edit.textPlacement.size, outputPixels = (reference * edit.textPlacement.size).roundToInt().coerceAtLeast(1),
+                        value = textPlacement.size, outputPixels = (reference * textPlacement.size).roundToInt().coerceAtLeast(1),
                         sliderHeight = minOf(184.dp, (maxHeight - 26.dp).coerceAtLeast(24.dp)),
                         enabled = !busy, modifier = Modifier.align(AbsoluteAlignment.CenterLeft).width(textRail),
-                        onValue = { sliderEdit(edit.copy(textPlacement = edit.textPlacement.copy(size = it))) },
+                        onValue = { size -> updateText(undoable = false) { it.copy(placement = it.placement.copy(size = size)) } },
                         onFinished = ::finishSlider
                     )
                 }
@@ -324,20 +392,41 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                     }
                 }
                 "Text" -> {
-                    OutlinedTextField(edit.text, { change(edit.copy(text = it)) }, label = { Text("Text") },
-                        modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(selectedText?.text.orEmpty(), { text -> updateText { it.copy(text = text) } },
+                            label = { Text("Text") }, modifier = Modifier.weight(1f))
+                        IconButton(onClick = {
+                            val id = nextTextId++
+                            val offset = (edit.textOverlays.size % 5) * .07f
+                            val overlay = PhotoTextOverlay(id, placement = PhotoTextPlacement(x = .5f + offset / 2, y = .8f - offset))
+                            change(edit.putOverlay(overlay))
+                            selectedTextId = id
+                        }, enabled = !busy) { Icon(Icons.Outlined.Add, "Add text overlay") }
+                        IconButton(onClick = {
+                            change(edit.copy(textOverlays = edit.textOverlays.filterNot { it.id == selectedText?.id }))
+                            selectedTextId = null
+                        }, enabled = !busy && selectedText != null) { Icon(Icons.Outlined.Delete, "Delete text overlay") }
+                    }
+                    if (edit.textOverlays.size > 1) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            edit.textOverlays.forEachIndexed { index, overlay ->
+                                FilterChip(overlay.id == selectedText?.id, { selectedTextId = overlay.id },
+                                    label = { Text("Text ${index + 1}") })
+                            }
+                        }
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PhotoTextFont.entries.forEach { font ->
-                            FilterChip(edit.textPlacement.font == font,
-                                { change(edit.copy(textPlacement = edit.textPlacement.copy(font = font))) },
+                            FilterChip(textPlacement.font == font,
+                                { updateText { it.copy(placement = it.placement.copy(font = font)) } },
                                 label = { Text(font.label) })
                         }
                     }
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         PhotoTextAlignment.entries.forEachIndexed { index, alignment ->
                             SegmentedButton(
-                                selected = edit.textPlacement.alignment == alignment,
-                                onClick = { change(edit.copy(textPlacement = edit.textPlacement.copy(alignment = alignment))) },
+                                selected = textPlacement.alignment == alignment,
+                                onClick = { updateText { it.copy(placement = it.placement.copy(alignment = alignment)) } },
                                 shape = SegmentedButtonDefaults.itemShape(index, PhotoTextAlignment.entries.size),
                                 label = { Text(alignment.label) }
                             )
@@ -355,12 +444,14 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
 
     textColour?.let { target ->
         val foreground = target == "Text color"
-        val current = edit.textPlacement
+        val current = textPlacement
         MediaColorDialog(
             initial = if (foreground) current.foreground else current.background,
             onClose = { textColour = null }, title = target, allowTransparent = true
         ) { color ->
-            change(edit.copy(textPlacement = if (foreground) current.copy(foreground = color) else current.copy(background = color)))
+            updateText { overlay ->
+                overlay.copy(placement = if (foreground) current.copy(foreground = color) else current.copy(background = color))
+            }
             textColour = null
         }
     }
@@ -373,40 +464,44 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
 @Composable
 internal fun EditablePhotoText(
     edit: PhotoEdit, width: Int, height: Int, editable: Boolean,
-    onChange: (PhotoTextPlacement) -> Unit, onGestureFinished: (PhotoEdit) -> Unit
+    onSelect: (Long) -> Unit, onChange: (Long, PhotoTextPlacement) -> Unit, onGestureFinished: (PhotoEdit) -> Unit
 ) {
-    val overlay = remember(edit.text, edit.textPlacement, width, height) {
-        PhotoTextLayout(edit.text, edit.textPlacement, width.toFloat(), height.toFloat())
+    val layouts = remember(edit.textOverlays, width, height) {
+        edit.textOverlays.filter { it.text.isNotBlank() }.map {
+            it to PhotoTextLayout(it.text, it.placement, width.toFloat(), height.toFloat())
+        }
     }
     val currentEdit by rememberUpdatedState(edit)
-    val currentOverlay by rememberUpdatedState(overlay)
+    val currentLayouts by rememberUpdatedState(layouts)
+    val selectText by rememberUpdatedState(onSelect)
     val changeText by rememberUpdatedState(onChange)
     val finishGesture by rememberUpdatedState(onGestureFinished)
     val gestures = if (editable) Modifier.pointerInput(width, height) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            if (!currentOverlay.hit(down.position.x * width / size.width, down.position.y * height / size.height)) {
-                return@awaitEachGesture
-            }
+            val touched = currentLayouts.lastOrNull { (_, layout) ->
+                layout.hit(down.position.x * width / size.width, down.position.y * height / size.height)
+            }?.first ?: return@awaitEachGesture
+            down.consume()
             val initial = currentEdit
-            var placement = initial.textPlacement
+            selectText(touched.id)
+            var placement = touched.placement
             try {
                 while (true) {
                     val event = awaitPointerEvent()
                     if (event.changes.none { it.pressed } || event.changes.any { it.isConsumed }) break
                     val pan = event.calculatePan()
-                    val zoom = event.calculateZoom()
                     placement = placement.copy(
                         x = (placement.x + pan.x / size.width).coerceIn(0f, 1f),
                         y = (placement.y + pan.y / size.height).coerceIn(0f, 1f),
-                        size = (placement.size * zoom).coerceIn(MinimumPhotoTextSize, MaximumPhotoTextSize),
+                        size = (placement.size * event.calculateZoom()).coerceIn(MinimumPhotoTextSize, MaximumPhotoTextSize),
                         angle = (placement.angle + event.calculateRotation()).mod(360f)
                     )
-                    changeText(placement)
+                    changeText(touched.id, placement)
                     event.changes.forEach { it.consume() }
                 }
             } finally {
-                if (placement != initial.textPlacement) finishGesture(initial)
+                if (placement != touched.placement) finishGesture(initial)
             }
         }
     } else Modifier
@@ -415,7 +510,7 @@ internal fun EditablePhotoText(
             val canvas = wrapped.nativeCanvas
             canvas.save()
             canvas.scale(size.width / width, size.height / height)
-            overlay.draw(canvas)
+            layouts.forEach { (_, layout) -> layout.draw(canvas) }
             canvas.restore()
         }
     }

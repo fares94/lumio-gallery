@@ -17,7 +17,15 @@ import java.io.OutputStream
 import kotlin.math.roundToInt
 
 data class InkStroke(val points: List<Pair<Float, Float>>, val color: Int, val width: Float, val erase: Boolean = false)
-data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val text: String = "", val textPlacement: PhotoTextPlacement = PhotoTextPlacement(), val blur: PhotoBlur = PhotoBlur())
+data class PhotoEdit(val rotation: Int = 0, val mirror: Boolean = false, val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f, val scale: Int = 100, val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val strokes: List<InkStroke> = emptyList(), val textOverlays: List<PhotoTextOverlay> = emptyList(), val blur: PhotoBlur = PhotoBlur())
+
+data class PhotoTextOverlay(val id: Long, val text: String = "", val placement: PhotoTextPlacement = PhotoTextPlacement())
+
+internal fun PhotoEdit.putOverlay(overlay: PhotoTextOverlay): PhotoEdit = copy(
+    textOverlays = if (textOverlays.any { it.id == overlay.id }) {
+        textOverlays.map { if (it.id == overlay.id) overlay else it }
+    } else textOverlays + overlay
+)
 
 data class PhotoTextPlacement(
     val x: Float = .5f,
@@ -152,8 +160,8 @@ fun renderPhoto(source: Bitmap, e: PhotoEdit, includeInk: Boolean = true): Bitma
             val ink = renderPhotoInk(out.width, out.height, e.strokes)
             try { canvas.drawBitmap(ink, 0f, 0f, null) } finally { ink.recycle() }
         }
-        if (includeInk && e.text.isNotBlank()) {
-            PhotoTextLayout(e.text, e.textPlacement, out.width.toFloat(), out.height.toFloat()).draw(canvas)
+        if (includeInk) e.textOverlays.filter { it.text.isNotBlank() }.forEach { overlay ->
+            PhotoTextLayout(overlay.text, overlay.placement, out.width.toFloat(), out.height.toFloat()).draw(canvas)
         }
         return out
     } catch (failure: Throwable) {
@@ -176,7 +184,10 @@ internal fun renderPhotoInk(width: Int, height: Int, strokes: List<InkStroke>): 
         }
         val path = Path()
         stroke.points.forEachIndexed { i, (x, y) ->
-            if (i == 0) path.moveTo(x * width, y * height) else path.lineTo(x * width, y * height)
+            if (i == 0) {
+                path.moveTo(x * width, y * height)
+                if (stroke.points.size == 1) path.lineTo(x * width + .01f, y * height)
+            } else path.lineTo(x * width, y * height)
         }
         ink.drawPath(path, paint)
     }
@@ -197,7 +208,6 @@ private fun PhotoEdit.transformGeometry(
 ): PhotoEdit {
     val a = point(left, top)
     val b = point(right, bottom)
-    val (x, y) = point(textPlacement.x, textPlacement.y)
     return copy(
         rotation = rotation,
         mirror = mirror,
@@ -209,9 +219,12 @@ private fun PhotoEdit.transformGeometry(
         blur = blur.copy(strokes = blur.strokes.map { stroke ->
             stroke.copy(points = stroke.points.map { (px, py) -> point(px, py) })
         }),
-        textPlacement = textPlacement.copy(x = x, y = y, angle = (
-            if (rotateText) textPlacement.angle + 90f else -textPlacement.angle
-        ).mod(360f))
+        textOverlays = textOverlays.map { overlay ->
+            val placement = overlay.placement
+            val (x, y) = point(placement.x, placement.y)
+            overlay.copy(placement = placement.copy(x = x, y = y,
+                angle = (if (rotateText) placement.angle + 90f else -placement.angle).mod(360f)))
+        }
     )
 }
 

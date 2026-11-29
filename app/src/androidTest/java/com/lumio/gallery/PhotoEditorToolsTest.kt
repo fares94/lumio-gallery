@@ -89,15 +89,15 @@ class PhotoEditorToolsTest {
         val source = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
         val caption = "Arabic and English\nسلام"
         val placement = PhotoTextPlacement(y = .5f, size = .09f, background = Color.BLUE)
-        val regular = renderPhoto(source, PhotoEdit(text = caption, textPlacement = placement))
+        val regular = renderPhoto(source, withCaption(caption, placement))
         try {
             for (font in PhotoTextFont.entries.filter { it != PhotoTextFont.REGULAR }) {
-                val styled = renderPhoto(source, PhotoEdit(text = caption, textPlacement = placement.copy(font = font)))
+                val styled = renderPhoto(source, withCaption(caption, placement.copy(font = font)))
                 try { assertFalse(regular.sameAs(styled)) } finally { styled.recycle() }
             }
-            val left = renderPhoto(source, PhotoEdit(text = caption, textPlacement = placement.copy(alignment = PhotoTextAlignment.LEFT)))
-            val right = renderPhoto(source, PhotoEdit(text = caption, textPlacement = placement.copy(alignment = PhotoTextAlignment.RIGHT)))
-            val rotated = renderPhoto(source, PhotoEdit(text = caption, textPlacement = placement.copy(angle = 90f)))
+            val left = renderPhoto(source, withCaption(caption, placement.copy(alignment = PhotoTextAlignment.LEFT)))
+            val right = renderPhoto(source, withCaption(caption, placement.copy(alignment = PhotoTextAlignment.RIGHT)))
+            val rotated = renderPhoto(source, withCaption(caption, placement.copy(angle = 90f)))
             try {
                 assertFalse(left.sameAs(right))
                 assertFalse(regular.sameAs(rotated))
@@ -106,17 +106,23 @@ class PhotoEditorToolsTest {
     }
 
     @Test fun textPinchRotatesAndResizesAndVerticalSliderSharesTheSize() {
-        val edit = mutableStateOf(PhotoEdit(text = "Transform", textPlacement = PhotoTextPlacement(y = .5f, size = .15f)))
+        val first = PhotoTextOverlay(1, "Transform", PhotoTextPlacement(y = .5f, size = .15f))
+        val second = PhotoTextOverlay(2, "Other", PhotoTextPlacement(x = .75f, y = .18f))
+        val edit = mutableStateOf(PhotoEdit(textOverlays = listOf(first, second)))
+        val selected = mutableStateOf(2L)
+        fun overlay(id: Long) = edit.value.textOverlays.single { it.id == id }
+        fun change(id: Long, placement: PhotoTextPlacement) {
+            edit.value = edit.value.putOverlay(overlay(id).copy(placement = placement))
+        }
         compose.setContent {
             MaterialTheme {
                 Row {
-                    PhotoFontSizeSlider(edit.value.textPlacement.size, (edit.value.textPlacement.size * 240).toInt(),
-                        160.dp, true, Modifier, { new ->
-                            edit.value = edit.value.copy(textPlacement = edit.value.textPlacement.copy(size = new))
-                        }, {})
+                    val current = overlay(selected.value)
+                    PhotoFontSizeSlider(current.placement.size, (current.placement.size * 240).toInt(),
+                        160.dp, true, Modifier, { size -> change(current.id, current.placement.copy(size = size)) }, {})
                     Box(Modifier.size(240.dp).testTag("text area")) {
                         EditablePhotoText(edit.value, 240, 240, true,
-                            { edit.value = edit.value.copy(textPlacement = it) }, {})
+                            { selected.value = it }, ::change, {})
                     }
                 }
             }
@@ -131,13 +137,18 @@ class PhotoEditorToolsTest {
             up(0)
         }
         compose.runOnIdle {
-            assertTrue(edit.value.textPlacement.size > .19f)
-            assertTrue(edit.value.textPlacement.angle in 20f..340f)
+            assertEquals(1L, selected.value)
+            assertTrue(overlay(1).placement.size > .19f)
+            assertTrue(overlay(1).placement.angle in 20f..340f)
+            assertEquals(second, overlay(2))
         }
         compose.onNodeWithContentDescription("Font size").performSemanticsAction(SemanticsActions.SetProgress) {
             it(.3f)
         }
-        compose.runOnIdle { assertEquals(.3f, edit.value.textPlacement.size, .001f) }
+        compose.runOnIdle {
+            assertEquals(.3f, overlay(1).placement.size, .001f)
+            assertEquals(second, overlay(2))
+        }
     }
 
     @Test fun editorPreviewsRotateAndKeepsEditsOnCancelAndClearsOnlyBlur() {
@@ -202,6 +213,26 @@ class PhotoEditorToolsTest {
             context.contentResolver.delete(uri, null, null)
         }
     }
+
+    @Test fun exportIncludesBothOverlaysAndCanRemoveOneIndependently() {
+        val source = Bitmap.createBitmap(500, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val left = PhotoTextOverlay(1, "Left", PhotoTextPlacement(x = .25f, y = .25f, background = Color.RED))
+        val right = PhotoTextOverlay(2, "Right", PhotoTextPlacement(x = .75f, y = .75f, background = Color.BLUE))
+        val edit = PhotoEdit(textOverlays = listOf(left, right))
+        val both = renderPhoto(source, edit)
+        val remaining = renderPhoto(source, edit.copy(textOverlays = listOf(right)))
+        try {
+            assertEquals(Color.RED, both.getPixel(125, 86))
+            assertEquals(Color.BLUE, both.getPixel(375, 286))
+            assertEquals(Color.BLACK, remaining.getPixel(125, 86))
+            assertEquals(Color.BLUE, remaining.getPixel(375, 286))
+        } finally {
+            source.recycle(); both.recycle(); remaining.recycle()
+        }
+    }
+
+    private fun withCaption(text: String, placement: PhotoTextPlacement) =
+        PhotoEdit(textOverlays = listOf(PhotoTextOverlay(1, text, placement)))
 
     private fun waitForPortrait(preview: SemanticsNodeInteraction) {
         compose.waitUntil(5000) {

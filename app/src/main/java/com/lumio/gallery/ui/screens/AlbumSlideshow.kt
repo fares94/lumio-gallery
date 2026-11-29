@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -56,6 +58,13 @@ internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long?, onClose: ()
     var settings by remember { mutableStateOf(false) }
     var started by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var spent by remember { mutableLongStateOf(0L) }
+    var manualNavigation by remember { mutableIntStateOf(0) }
+    fun advance(delta: Int) {
+        if (photos.size < 2) return
+        page = (page + delta).mod(photos.size)
+        spent = 0
+        started = SystemClock.elapsedRealtime()
+    }
     BackHandler(onBack = onClose)
 
     DisposableEffect(window) {
@@ -75,18 +84,14 @@ internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long?, onClose: ()
         }
     }
 
-    LaunchedEffect(page, seconds, paused, photos.size) {
+    LaunchedEffect(page, seconds, paused, photos.size, manualNavigation) {
         if (!paused && photos.size > 1) {
             val elapsed = spent + SystemClock.elapsedRealtime() - started
             delay((seconds * 1000L - elapsed).coerceAtLeast(0L))
-            page = (page + 1) % photos.size
-            spent = 0
-            started = SystemClock.elapsedRealtime()
+            advance(1)
         }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        detectTapGestures { controls = !controls }
-    }) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AnimatedContent(
             targetState = page,
             modifier = Modifier.fillMaxSize(),
@@ -103,11 +108,20 @@ internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long?, onClose: ()
         ) { index ->
             AsyncImage(photos.getOrNull(index)?.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
+        Box(Modifier.matchParentSize().semantics { stateDescription = "Photo ${page + 1} of ${photos.size}" }.pointerInput(photos.size) {
+            detectTapGestures { tap ->
+                when {
+                    tap.x < size.width / 3f -> { advance(-1); manualNavigation++ }
+                    tap.x > size.width * 2 / 3f -> { advance(1); manualNavigation++ }
+                    else -> controls = !controls
+                }
+            }
+        })
         if (controls) {
             Surface(
                 Modifier.align(Alignment.BottomCenter).windowInsetsPadding(
                     WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
-                ).padding(16.dp),
+                ).padding(16.dp).pointerInput(Unit) { detectTapGestures {} },
                 shape = MaterialTheme.shapes.extraLarge
             ) {
                 Row(Modifier.padding(horizontal = 8.dp)) {

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.data.PhotoEdit
+import com.lumio.gallery.data.PhotoTextOverlay
 import com.lumio.gallery.data.PhotoTextPlacement
 import com.lumio.gallery.data.renderPhoto
 import com.lumio.gallery.ui.screens.DeleteMediaDialog
@@ -25,7 +26,7 @@ class PhotoTextAndActionsTest {
         val source = Bitmap.createBitmap(500, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         try {
             val placement = PhotoTextPlacement(x = .7f, y = .4f, size = .2f, foreground = Color.GREEN, background = Color.RED)
-            val rendered = renderPhoto(source, PhotoEdit(text = "TEST", textPlacement = placement))
+            val rendered = renderPhoto(source, PhotoEdit(textOverlays = listOf(PhotoTextOverlay(1, "TEST", placement))))
             try {
                 assertEquals(500, rendered.width)
                 assertEquals(400, rendered.height)

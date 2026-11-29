@@ -580,12 +580,7 @@ private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) ->
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
                             val newScale = (scale * zoom).coerceIn(1f, 6f)
-                            val maxX = size.width * (newScale - 1f) / 2f
-                            val maxY = size.height * (newScale - 1f) / 2f
-                            offset = if (newScale <= 1f) Offset.Zero else Offset(
-                                (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                (offset.y + pan.y).coerceIn(-maxY, maxY)
-                            )
+                            offset = limitZoomOffset(offset + pan, newScale, size)
                             scale = newScale
                             onZoomed(scale > 1f)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }

@@ -18,4 +18,5 @@
     <string name="restore_album_cover">Restore default cover</string>
     <string name="pin_album">Pin album</string>
     <string name="unpin_album">Unpin album</string>
+    <string name="screenshots_all">All</string>
 </resources>

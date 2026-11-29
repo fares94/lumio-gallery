@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -19,10 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.*
@@ -43,6 +46,8 @@ import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.ui.EmptyState
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.MediaGrid
+import com.lumio.gallery.ui.rememberExpandableHeader
+import com.lumio.gallery.ui.HeaderSpec
 import com.lumio.gallery.ui.TabHeader
 import com.lumio.gallery.ui.AlphabeticalMenu
 import com.lumio.gallery.data.INDEX_SCOPE_NOTICE
@@ -130,6 +135,9 @@ fun ScopeScreen(
     fun toggleAll() {
         selected = if (allSelected) emptySet() else list.map { it.id }.toSet()
     }
+    val grid = rememberLazyGridState()
+    val (headerExpanded, headerScroll) = rememberExpandableHeader(grid, isTab && !selecting)
+    val reachModifier = if (isTab) Modifier.nestedScroll(headerScroll) else Modifier
     val scrollAlbumHeader = !isTab && !searching && list.isNotEmpty()
     val albumHeader: @Composable () -> Unit = {
         TabHeader(
@@ -141,6 +149,7 @@ fun ScopeScreen(
             },
             onBack = if (isTab) null else onBack,
             onSearch = { if (isTab) onSearch() else { searching = !searching; if (!searching) localQuery = "" } },
+            expanded = headerExpanded,
             onAdd = if (album?.kind == "album") {{ adding = true; addIds = emptySet() }} else null,
             menu = { dismiss ->
                 val options = buildList<Pair<String, () -> Unit>> {
@@ -157,10 +166,19 @@ fun ScopeScreen(
                 AlphabeticalMenu(options, dismiss)
             }
         )
+        if (scope == "screenshots") {
+            FilterChip(
+                selected = true,
+                onClick = {},
+                modifier = Modifier.padding(start = HeaderSpec.StartPadding, bottom = 6.dp),
+                leadingIcon = { Icon(Icons.Outlined.Screenshot, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                label = { Text(androidx.compose.ui.res.stringResource(com.lumio.gallery.R.string.screenshots_all)) }
+            )
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().then(reachModifier)) {
             if (!scrollAlbumHeader) albumHeader()
             if (searching) OutlinedTextField(localQuery, { localQuery = it }, modifier = Modifier.fillMaxWidth().padding(12.dp),
                 placeholder = { Text("Search this album") }, singleLine = true)
@@ -182,7 +200,8 @@ fun ScopeScreen(
                     cover = if (!isTab && !searching) covers.coverFor(scope, albumItems) ?: list.firstOrNull() else null,
                     groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
                     onDragSelect = { selecting = true; selected = it },
-                    header = if (scrollAlbumHeader) albumHeader else null
+                    header = if (scrollAlbumHeader) albumHeader else null,
+                    state = grid
                 )
             }
         }
