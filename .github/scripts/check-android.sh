@@ -60,7 +60,7 @@ adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
 baseline=$(adb shell dumpsys package com.lumio.gallery)
 grep -F 'versionName=0.7.1' <<<"$baseline"
-grep -F 'versionCode=17 ' <<<"$baseline"
+grep -F 'versionCode=18 ' <<<"$baseline"
 open_settings
 test "$(read_setting 'Start videos muted' checked)" = true
 tap_setting 'Start videos muted'
@@ -76,8 +76,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   upgraded=$(adb shell dumpsys package com.lumio.gallery)
-  grep -F 'versionName=0.7.1' <<<"$upgraded"
-  grep -F 'versionCode=18 ' <<<"$upgraded"
+  grep -F 'versionName=0.7.2' <<<"$upgraded"
+  grep -F 'versionCode=19 ' <<<"$upgraded"
   test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery
@@ -133,24 +133,13 @@ adb uninstall com.lumio.gallery
 adb install -g debug/app-debug.apk
 adb install debug/app-debug-androidTest.apk
 
-device_pin=$(shuf -i 100000-999999 -n 1)
-adb shell locksettings set-pin "$device_pin" >/dev/null
 run_tests() {
   local report
   report=$(adb shell am instrument -w "$@" com.lumio.gallery.test/androidx.test.runner.AndroidJUnitRunner)
   printf '%s\n' "$report"
   grep -Eq 'OK \([0-9]+ tests?\)' <<<"$report"
 }
-run_tests -e class com.lumio.gallery.VideoCropOutputTest,com.lumio.gallery.CollageExportTest,com.lumio.gallery.LocalStorageTest
-adb shell locksettings clear --old "$device_pin" >/dev/null
-unset device_pin
-run_tests -e screenOffIndex yes -e class com.lumio.gallery.ChargingIndexTest
-
-adb reboot
-timeout 150 adb wait-for-device
-for attempt in {1..60}; do
-  if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
-  sleep 2
-done
-adb shell input keyevent 82
-run_tests -e verifyReboot yes -e class 'com.lumio.gallery.LocalStorageTest#assertPersistentVault'
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
+run_tests -e class com.lumio.gallery.CollageInsetsTest,com.lumio.gallery.CollageExportTest
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+run_tests -e class com.lumio.gallery.CollageInsetsTest

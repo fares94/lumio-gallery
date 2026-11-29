@@ -1,4 +1,14 @@
 <resources>
+    <string name="collage_tool_layout">التخطيط</string>
+    <string name="collage_tool_background">الخلفية</string>
+    <string name="collage_tool_border">الحدود</string>
+    <string name="collage_tool_ratio">نسبة الأبعاد</string>
+    <string name="collage_layout_split">تقسيم قابل للتعديل</string>
+    <string name="collage_layout_freeform">تخطيط حر</string>
+    <string name="collage_layout_rows">صفوف</string>
+    <string name="collage_layout_grid_2">شبكة بعمودين</string>
+    <string name="collage_layout_grid_3">شبكة بثلاثة أعمدة</string>
+    <string name="collage_layout_grid_4">شبكة بأربعة أعمدة</string>
     <string name="menu_favourites">المفضلة</string>
     <string name="menu_private_album">الألبوم الخاص</string>
     <string name="menu_recent">الأخيرة</string>

@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.lumio.gallery.R
 import com.lumio.gallery.data.ImageFormat
 import com.lumio.gallery.data.readBitmap
 import com.lumio.gallery.data.savePhotoCopy
@@ -20,9 +21,13 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal enum class CollageLayout(val label: String, val columns: Int) {
-    SPLIT("Adjustable split", 2), FREEFORM("Freeform", 1),
-    ROWS("Rows", 1), GRID_2("2-column grid", 2), GRID_3("3-column grid", 3), GRID_4("4-column grid", 4)
+internal enum class CollageLayout(val labelRes: Int, val columns: Int) {
+    SPLIT(R.string.collage_layout_split, 2),
+    FREEFORM(R.string.collage_layout_freeform, 1),
+    ROWS(R.string.collage_layout_rows, 1),
+    GRID_2(R.string.collage_layout_grid_2, 2),
+    GRID_3(R.string.collage_layout_grid_3, 3),
+    GRID_4(R.string.collage_layout_grid_4, 4)
 }
 
 internal enum class CollageBackground { SOLID, IMAGE, BLUR, NONE }

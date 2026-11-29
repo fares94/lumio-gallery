@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -33,14 +34,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumio.gallery.R
 import com.lumio.gallery.data.imageFormats
@@ -54,8 +61,9 @@ import kotlin.math.roundToInt
 
 private const val MaxCollagePhotos = 24
 
-private enum class CollagePanel(val label: String) {
-    LAYOUT("Layout"), BACKGROUND("Background"), BORDER("Border"), RATIO("Aspect ratio")
+private enum class CollagePanel(val labelRes: Int) {
+    LAYOUT(R.string.collage_tool_layout), BACKGROUND(R.string.collage_tool_background),
+    BORDER(R.string.collage_tool_border), RATIO(R.string.collage_tool_ratio)
 }
 
 private enum class CollageRatio(val label: String, val width: Int, val height: Int) {
@@ -295,10 +303,10 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                             when (panel) {
                                 CollagePanel.LAYOUT -> CollageChoices {
                                     CollageLayout.entries.forEach { template ->
-                                        FilterChip(draft.layout == template, {
+                                        CollageLayoutCard(template, draft, enabled = !busy) {
                                             draft = draft.copy(layout = template, rowCuts = emptyMap())
                                             crop = false
-                                        }, label = { Text(template.label) }, enabled = !busy)
+                                        }
                                     }
                                 }
                                 CollagePanel.BACKGROUND -> {
@@ -374,7 +382,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                             }
                                         }
                                     }
-                                    Text(option.label, style = MaterialTheme.typography.labelSmall)
+                                    Text(stringResource(option.labelRes), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -434,6 +442,71 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
         )
     }
     if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onClose)
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun CollageLayoutCard(template: CollageLayout, draft: CollageDraft, enabled: Boolean, onClick: () -> Unit) {
+    val selected = draft.layout == template
+    val colors = MaterialTheme.colorScheme
+    val diagram = remember(template, draft.photos, draft.split, draft.rowCuts, selected) {
+        CollageDraft(
+            photos = draft.photos.ifEmpty { List(8) { collagePhoto(it, Uri.EMPTY) } },
+            layout = template,
+            split = draft.split,
+            rowCuts = if (selected) draft.rowCuts else emptyMap(),
+            spacing = 0f,
+            margin = 0f
+        )
+    }
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.width(108.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) colors.primaryContainer else colors.surface,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant)
+    ) {
+        Column(
+            Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Canvas(Modifier.size(40.dp)) {
+                val stroke = Stroke(1.dp.toPx())
+                val diagramSize = size.width - stroke.width
+                val inset = stroke.width / 2
+                val geometry = CollageGeometry(diagram, diagramSize, diagramSize)
+                val ink = colors.onSurfaceVariant
+                clipRect {
+                    diagram.photos.forEachIndexed { index, photo ->
+                        val tile = geometry.tile(index)
+                        val angle = if (template == CollageLayout.FREEFORM) photo.angle else 0f
+                        rotate(angle, Offset(inset + tile.centerX(), inset + tile.centerY())) {
+                            drawRect(ink, Offset(inset + tile.left, inset + tile.top), Size(tile.width(), tile.height()), style = stroke)
+                        }
+                    }
+                }
+                if (template == CollageLayout.FREEFORM) {
+                    drawRect(ink, Offset(inset, inset), Size(diagramSize, diagramSize), style = stroke)
+                }
+                if (template == CollageLayout.SPLIT && geometry.columns == 2) {
+                    val handle = Offset(inset + geometry.dividerX(), inset + geometry.verticalHandleY())
+                    drawCircle(ink, 2.dp.toPx(), handle)
+                }
+            }
+            Text(
+                stringResource(template.labelRes),
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 @Composable
