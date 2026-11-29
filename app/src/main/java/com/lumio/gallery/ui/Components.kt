@@ -1,5 +1,7 @@
 package com.lumio.gallery.ui
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
@@ -213,10 +215,13 @@ fun Thumb(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     badge: String? = null,
-    gridHandlesLongPress: Boolean = false
+    gridHandlesLongPress: Boolean = false,
+    viewerAnchor: Boolean = false
 ) {
     val ctx = LocalContext.current
     val request = remember(item.uri) { ImageRequest.Builder(ctx).data(item.uri).size(320).build() }
+    var thumbnail by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
+    val imageAnchor = if (viewerAnchor) Modifier.viewerTile(item.id, thumbnail) else Modifier
     val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
     Box(
         Modifier.aspectRatio(1f)
@@ -229,8 +234,10 @@ fun Thumb(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            onSuccess = { if (viewerAnchor) thumbnail = (it.result.drawable as? BitmapDrawable)?.bitmap },
+            onError = { thumbnail = null },
             modifier = Modifier.fillMaxSize().padding(inset)
-                .clip(RoundedCornerShape(if (selected) 12.dp else 0.dp))
+                .clip(RoundedCornerShape(if (selected) 12.dp else 0.dp)).then(imageAnchor)
         )
         if (item.isVideo) {
             Row(
@@ -283,7 +290,8 @@ fun MediaGrid(
     onDragSelect: ((Set<Long>) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     badge: (MediaItem) -> String? = { null },
-    state: LazyGridState = rememberLazyGridState()
+    state: LazyGridState = rememberLazyGridState(),
+    viewerAnchors: Boolean = false
 ) {
     var cols by remember { mutableIntStateOf(vm.columns(prefsKey, 4)) }
     val groups = remember(items,groupByDate) { if(groupByDate) items.groupBy { dayOf(it.dateMs) } else mapOf(java.time.LocalDate.now() to items) }
@@ -335,7 +343,8 @@ fun MediaGrid(
                     onClick = { onClick(m) },
                     onLongClick = { onLongClick(m) },
                     badge = badge(m),
-                    gridHandlesLongPress = onDragSelect != null
+                    gridHandlesLongPress = onDragSelect != null,
+                    viewerAnchor = viewerAnchors
                 )
             }
         }

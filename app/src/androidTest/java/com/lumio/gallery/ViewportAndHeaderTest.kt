@@ -97,4 +97,32 @@ class ViewportAndHeaderTest {
         grid.performTouchInput { swipeDown(startY = height * .4f, endY = height * .58f, durationMillis = 350) }
         assertEquals(80f, headerHeight().value, 1f)
     }
+
+    @Test fun shortCollectionsGridCanExpandWithoutScrolling() {
+        lateinit var canScroll: () -> Boolean
+        compose.setContent {
+            MaterialTheme {
+                val state = rememberLazyGridState()
+                canScroll = { state.canScrollForward || state.canScrollBackward }
+                val (expanded, connection) = rememberExpandableHeader(state, true)
+                Column(Modifier.fillMaxSize().nestedScroll(connection)) {
+                    TabHeader("Collections", "2 collections", {}, modifier = Modifier.testTag("header"), expanded = expanded)
+                    LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().testTag("short grid"), state = state) {
+                        items(2) { Box(Modifier.fillMaxWidth().height(84.dp)) }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { assertFalse(canScroll()) }
+        val grid = compose.onNodeWithTag("short grid")
+        grid.performTouchInput { swipeDown() }
+        val header = compose.onNodeWithTag("header")
+        val expanded = header.getUnclippedBoundsInRoot()
+        assertTrue(expanded.bottom - expanded.top > 120.dp)
+        grid.performTouchInput { swipeUp() }
+        val compact = header.getUnclippedBoundsInRoot()
+        assertEquals(80f, (compact.bottom - compact.top).value, 1f)
+        compose.runOnIdle { assertFalse(canScroll()) }
+    }
+
 }

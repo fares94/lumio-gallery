@@ -19,4 +19,23 @@
     <string name="pin_album">Pin album</string>
     <string name="unpin_album">Unpin album</string>
     <string name="screenshots_all">All</string>
+    <string name="delete_recycle_title">Move %1$s to Recycle bin?</string>
+    <string name="delete_recycle_description">You can restore them from the Recycle bin.</string>
+    <string name="delete_recycle_action">Move to Recycle bin</string>
+    <string name="delete_cancel">Cancel</string>
+    <string name="delete_permanent_title">Permanently delete %1$s?</string>
+    <string name="delete_permanent_description">This action cannot be undone.</string>
+    <string name="delete_permanent_action">Delete permanently</string>
+    <plurals name="delete_photos">
+        <item quantity="one">this photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="delete_videos">
+        <item quantity="one">this video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <plurals name="delete_mixed">
+        <item quantity="one">this item</item>
+        <item quantity="other">%d photos and videos</item>
+    </plurals>
 </resources>

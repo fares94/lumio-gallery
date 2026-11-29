@@ -112,7 +112,7 @@ fun SearchScreen(vm: GalleryViewModel, onBack: () -> Unit, onOpen: (MediaItem) -
         Text("${result.size} results", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(16.dp))
         if (result.isEmpty()) EmptyState("No matching media") else MediaGrid(
             items = result, favs = favs, prefsKey = "search", vm = vm, selecting = false, selected = emptySet(),
-            onClick = { vm.setSearchResults(result); onOpen(it) }, onLongClick = { vm.setSearchResults(result); onOpen(it) }, bottomPadding = 24.dp
+            onClick = { vm.setSearchResults(result); onOpen(it) }, onLongClick = { vm.setSearchResults(result); onOpen(it) }, bottomPadding = 24.dp, viewerAnchors = true
         )
     }
 }

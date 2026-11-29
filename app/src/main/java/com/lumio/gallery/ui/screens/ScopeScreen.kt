@@ -201,7 +201,8 @@ fun ScopeScreen(
                     groupByDate=(order=="Newest"&&scope!="recent")||order=="Oldest",
                     onDragSelect = { selecting = true; selected = it },
                     header = if (scrollAlbumHeader) albumHeader else null,
-                    state = grid
+                    state = grid,
+                    viewerAnchors = true
                 )
             }
         }
@@ -218,7 +219,8 @@ fun ScopeScreen(
             )
         }
     }
-    if (deleteSelection.isNotEmpty()) DeleteMediaDialog(
+    if (deleteSelection.isNotEmpty()) DeleteMediaSheet(
+        items = deleteSelection,
         onCancel = { deleteSelection = emptyList() },
         onDelete = {
             pendingTrash = deleteSelection

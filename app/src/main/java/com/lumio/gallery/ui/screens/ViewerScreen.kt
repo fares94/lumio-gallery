@@ -1,6 +1,10 @@
 package com.lumio.gallery.ui.screens
 
 import android.app.Activity
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import android.provider.MediaStore
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -131,7 +135,14 @@ import java.time.format.FormatStyle
 import androidx.media3.common.MediaItem as ExoMediaItem
 
 @Composable
-fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (MediaItem) -> Unit, onBack: () -> Unit) {
+fun ViewerScreen(
+    vm: GalleryViewModel, scope: String, startId: Long, onEdit: (MediaItem) -> Unit, onBack: () -> Unit,
+    transparentBackground: Boolean = false,
+    thumbnail: (MediaItem) -> Bitmap? = { null },
+    onMediaChanged: (MediaItem) -> Unit = {},
+    onDismissDrag: ((Float, Float) -> Unit)? = null,
+    onDismissCancelled: () -> Unit = {}
+) {
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
@@ -151,8 +162,10 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     LaunchedEffect(list.isEmpty(), items.isEmpty()) {
         if (list.isEmpty() && items.isNotEmpty()) onBack()
     }
+    val backdrop = if (transparentBackground) Color.Transparent else Color.Black
     if (list.isEmpty()) {
-        Box(Modifier.fillMaxSize().background(Color.Black))
+        BackHandler(onBack = onBack)
+        Box(Modifier.fillMaxSize().background(backdrop))
         return
     }
 
@@ -181,6 +194,10 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     }
 
     val current = list.getOrNull(pagerState.currentPage)
+    val notifyMedia by rememberUpdatedState(onMediaChanged)
+    LaunchedEffect(current) { current?.let(notifyMedia) }
+    val dismissDrag by rememberUpdatedState(onDismissDrag)
+    val cancelDismiss by rememberUpdatedState(onDismissCancelled)
     val coroutine = rememberCoroutineScope()
     val adjustments = remember(ctx, window) { ViewerAdjustments(ctx, window) }
     DisposableEffect(adjustments) { onDispose { adjustments.restoreBrightness() } }
@@ -249,7 +266,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             }
         }
     }
-    BackHandler(showInfo) { setInfo(false) }
+    BackHandler { if (showInfo || panelVisible) setInfo(false) else onBack() }
     var deleteTarget by remember { mutableStateOf<MediaItem?>(null) }
     var pendingTrash by remember { mutableStateOf<MediaItem?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -297,9 +314,9 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
             }
         }
     }
-    Column(Modifier.fillMaxSize().background(if (showInfo) MaterialTheme.colorScheme.background else Color.Black)) {
+    Column(Modifier.fillMaxSize().background(if (showInfo) MaterialTheme.colorScheme.background else backdrop)) {
     Box(
-        Modifier.weight(1f).background(Color.Black).viewerVerticalSwipes(
+        Modifier.weight(1f).background(backdrop).viewerVerticalSwipes(
             zoomed, showInfo, current?.isVideo == true, adjustments,
             onNavigate = { navigate(it) },
             onLevel = { action, value ->
@@ -308,7 +325,9 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                 hideLevel = coroutine.launch { delay(850); level = null }
             },
             onPanelDrag = { dragPanelLatest(it) },
-            onPanelDragCancelled = { settlePanelLatest(showInfo) }
+            onPanelDragCancelled = { settlePanelLatest(showInfo) },
+            onDismissDrag = if (onDismissDrag == null) null else { { x, y -> dismissDrag?.invoke(x, y) } },
+            onDismissCancelled = { cancelDismiss() }
         )
     ) {
         HorizontalPager(
@@ -324,10 +343,10 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
                 VideoPage(
                     item, active = pagerState.settledPage == page,
                     controlsVisible = !panelVisible && chromeVisible, keepScreenOn = keepScreenOn,
-                    allowZoom = !showInfo, onTap = onTap, onZoomed = onZoomed
+                    allowZoom = !showInfo, onTap = onTap, onZoomed = onZoomed, thumbnail = thumbnail(item)
                 )
             } else {
-                ZoomImage(item, onTap = onTap, onZoomed = onZoomed)
+                ZoomImage(item, onTap = onTap, onZoomed = onZoomed, thumbnail = thumbnail(item))
             }
         }
 
@@ -509,7 +528,8 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
     }
 
     deleteTarget?.let { target ->
-        DeleteMediaDialog(
+        DeleteMediaSheet(
+            items = listOf(target),
             onCancel = { deleteTarget = null },
             onDelete = {
                 deleteTarget = null
@@ -554,7 +574,7 @@ fun ViewerScreen(vm: GalleryViewModel, scope: String, startId: Long, onEdit: (Me
 }
 
 @Composable
-private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) -> Unit) {
+private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) -> Unit, thumbnail: Bitmap?) {
     val tap by rememberUpdatedState(onTap)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -591,6 +611,7 @@ private fun ZoomImage(item: MediaItem, onTap: () -> Unit, onZoomed: (Boolean) ->
     ) {
         AsyncImage(
             model = item.uri,
+            placeholder = remember(thumbnail) { thumbnail?.let { BitmapPainter(it.asImageBitmap()) } },
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -612,7 +633,8 @@ private fun VideoPage(
     keepScreenOn: Boolean,
     allowZoom: Boolean,
     onTap: () -> Unit,
-    onZoomed: (Boolean) -> Unit
+    onZoomed: (Boolean) -> Unit,
+    thumbnail: Bitmap?
 ) {
     val ctx = LocalContext.current
     val scope=rememberCoroutineScope()
@@ -628,7 +650,14 @@ private fun VideoPage(
     var loop by remember(item.uri){mutableStateOf(true)}
     var position by remember(item.uri){mutableStateOf(0L)}
     var duration by remember(item.uri){mutableStateOf(item.durationMs.coerceAtLeast(1L))}
-    DisposableEffect(exo){onDispose{exo.release()}}
+    var firstFrame by remember(exo) { mutableStateOf(false) }
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() { firstFrame = true }
+        }
+        exo.addListener(listener)
+        onDispose { exo.removeListener(listener); exo.release() }
+    }
     LaunchedEffect(item.uri){exo.setMediaItem(ExoMediaItem.fromUri(item.uri));exo.prepare()}
     LaunchedEffect(exo, active) {
         exo.pause()
@@ -648,7 +677,7 @@ private fun VideoPage(
     LaunchedEffect(exo,active){while(active){playing=exo.isPlaying;position=exo.currentPosition;duration=exo.duration.takeIf{it>0}?:item.durationMs.coerceAtLeast(1);delay(200)}}
     val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
-        ZoomVideo(exo, active, keepScreenOn, allowZoom, onTap, onZoomed)
+        ZoomVideo(exo, active, keepScreenOn, allowZoom, onTap, onZoomed, thumbnail.takeUnless { firstFrame })
         if (controlsVisible) Column(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
                 .background(Color(0x66000000))
@@ -671,7 +700,8 @@ internal fun ZoomVideo(
     keepScreenOn: Boolean,
     allowZoom: Boolean,
     onTap: () -> Unit,
-    onZoomed: (Boolean) -> Unit
+    onZoomed: (Boolean) -> Unit,
+    thumbnail: Bitmap? = null
 ) {
     val tap by rememberUpdatedState(onTap)
     val zoomed by rememberUpdatedState(onZoomed)
@@ -706,6 +736,18 @@ internal fun ZoomVideo(
                 translationY = offset.y
             }
         )
+        if (thumbnail != null) {
+            Image(
+                remember(thumbnail) { thumbnail.asImageBitmap() }, null,
+                Modifier.matchParentSize().graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+                contentScale = ContentScale.Fit
+            )
+        }
         Box(
             Modifier.matchParentSize()
                 .pointerInput(allowZoom) {

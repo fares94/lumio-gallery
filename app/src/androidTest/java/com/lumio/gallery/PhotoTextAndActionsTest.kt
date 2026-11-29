@@ -13,7 +13,7 @@ import com.lumio.gallery.data.PhotoEdit
 import com.lumio.gallery.data.PhotoTextOverlay
 import com.lumio.gallery.data.PhotoTextPlacement
 import com.lumio.gallery.data.renderPhoto
-import com.lumio.gallery.ui.screens.DeleteMediaDialog
+import com.lumio.gallery.ui.screens.DeleteMediaSheet
 import com.lumio.gallery.ui.screens.canCreateCollage
 import org.junit.Assert.*
 import org.junit.Rule
@@ -53,18 +53,21 @@ class PhotoTextAndActionsTest {
     @Test fun deleteRunsOnlyAfterConfirmation() {
         val visible = mutableStateOf(true)
         var deletions = 0
+        val photo = MediaItem(1, Uri.parse("content://media/images/1"), "photo.jpg", 1L,
+            false, "image/jpeg", 1L, "Camera", 0, 100L, 40, 40)
         compose.setContent {
             MaterialTheme {
-                if (visible.value) DeleteMediaDialog(
+                if (visible.value) DeleteMediaSheet(
+                    items = listOf(photo),
                     onCancel = { visible.value = false },
                     onDelete = { deletions++; visible.value = false }
                 )
             }
         }
-        compose.onNodeWithText("Are you sure you want to delete?").assertExists()
+        compose.onNodeWithText("Move this photo to Recycle bin?").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle { assertEquals(0, deletions); visible.value = true }
-        compose.onNodeWithText("Delete", substring = false).performClick()
+        compose.onNodeWithText("Move to Recycle bin", substring = false).performClick()
         compose.runOnIdle { assertEquals(1, deletions) }
     }
 }

@@ -6,6 +6,8 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +17,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +50,7 @@ import com.lumio.gallery.ui.screens.PeopleScreen
 
 private val TAB_ROUTES = setOf("pictures", "albums", "collections")
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun GalleryApp(vm: GalleryViewModel) {
     val nav = rememberNavController()
@@ -65,95 +69,119 @@ fun GalleryApp(vm: GalleryViewModel) {
         focus.clearFocus()
         slideshow = photos to start
     }
-    val overlay = collage != null || slideshow != null
-    val showNav = route in TAB_ROUTES && !navHidden && !overlay
+    val tiles = remember { ViewerTiles() }
+    var viewer by remember { mutableStateOf<ViewerSession?>(null) }
+    val visibleViewer = viewer?.takeIf { it.grid == entry?.id }
+    val overlay = collage != null || slideshow != null || visibleViewer != null
+    val showNav = route in TAB_ROUTES && !navHidden && collage == null && slideshow == null
     val context = LocalContext.current
     var lastBack by remember(route) { mutableStateOf<Long?>(null) }
     var exitToast by remember { mutableStateOf<Toast?>(null) }
     var tabSelecting by remember { mutableStateOf(false) }
 
     fun openScope(s: String) { nav.navigate(if (vm.localAlbums.value.firstOrNull { it.id == s }?.kind == "group") "group/$s" else "grid/$s") }
-    fun openViewer(scope: String, id: Long) { nav.navigate("viewer/$scope/$id") }
+    fun openViewer(scope: String, item: MediaItem) {
+        val grid = entry?.id ?: return
+        focus.clearFocus()
+        viewer = ViewerSession(grid, scope, tiles.visible(ViewerTileKey(grid, item.id)), item)
+    }
 
-    Box(Modifier.fillMaxSize()) {
-        NavHost(
-            navController = nav,
-            modifier = if (!overlay) Modifier else Modifier.clearAndSetSemantics {},
-            startDestination = "pictures",
-            enterTransition = { fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) },
-            exitTransition = { fadeOut(tween(150)) },
-            popEnterTransition = { fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) },
-            popExitTransition = { fadeOut(tween(150)) }
-        ) {
-            composable("pictures") {
-                ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it.id) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
-            }
-            composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }, { tabSelecting = it }) { openScope(it) } }
-            composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }, { nav.navigate("people") }) { openScope(it) } }
-            composable("search") { SearchScreen(vm, { nav.popBackStack() }) { openViewer("search", it.id) } }
-            composable("group/{scope}") { e -> com.lumio.gallery.ui.screens.GroupScreen(vm, e.arguments?.getString("scope").orEmpty(), { nav.popBackStack() }) { openScope(it) } }
-            composable("settings") { SettingsScreen { nav.popBackStack() } }
-            composable("studio") { CollageScreen(emptyList(), { nav.popBackStack() }, { vm.refresh() }) }
-            composable(
-                "grid/{scope}",
-                arguments = listOf(navArgument("scope") { type = NavType.StringType })
-            ) { e ->
-                val s = e.arguments?.getString("scope") ?: "all"
-                ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed:$s", it.id) }, onSearch = { nav.navigate("search") }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
-            }
-            composable(
-                "viewer/{scope}/{id}",
-                arguments = listOf(
-                    navArgument("scope") { type = NavType.StringType },
-                    navArgument("id") { type = NavType.LongType }
-                )
-            ) { e ->
-                val s = e.arguments?.getString("scope") ?: "all"
-                val id = e.arguments?.getLong("id") ?: 0L
-                ViewerScreen(vm, s, id, { nav.navigate("edit/${it.id}") }) { nav.popBackStack() }
-            }
-            composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                val id = e.arguments?.getLong("id") ?: 0L
-                val item = vm.items.value.firstOrNull { it.id == id }
-                if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() }, ::openSlideshow)
-            }
-            composable("people") {
-                PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})
-            }
-            composable("person/{personId}", arguments = listOf(navArgument("personId") { type = NavType.LongType })) { e ->
-                val id = e.arguments?.getLong("personId")
-                PeopleScreen(vm, id, { nav.popBackStack() }, {}, { openViewer("displayed:person_$id", it.id) })
-            }
-            composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
-            composable("trash") { TrashScreen(vm) { nav.popBackStack() } }
-            composable("private") { com.lumio.gallery.ui.screens.PrivateAlbumScreen({ nav.popBackStack() }, { vm.refresh() }) }
-        }
-
-        AnimatedVisibility(
-            visible = showNav,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut()
-        ) {
-            Box {
-                var menuOpen by remember { mutableStateOf(false) }
-                BottomNav(route, onSelect = { destination ->
-                    nav.navigate(destination) {
-                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalViewerTiles provides tiles) {
+            Box(Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = nav,
+                    modifier = if (!overlay) Modifier else Modifier.clearAndSetSemantics {},
+                    startDestination = "pictures",
+                    enterTransition = { fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) },
+                    exitTransition = { fadeOut(tween(150)) },
+                    popEnterTransition = { fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) },
+                    popExitTransition = { fadeOut(tween(150)) }
+                ) {
+                    composable("pictures") { e ->
+                        CompositionLocalProvider(LocalViewerGrid provides e.id) {
+                            ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
+                        }
                     }
-                }, onMenu = { menuOpen = true })
-                MenuPopup(menuOpen, { menuOpen = false }) { destination ->
-                    when (destination) {
-                        "videos", "fav", "recent" -> openScope(destination)
-                        else -> nav.navigate(destination)
+                    composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }, { tabSelecting = it }) { openScope(it) } }
+                    composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }, { nav.navigate("people") }) { openScope(it) } }
+                    composable("search") { e ->
+                        CompositionLocalProvider(LocalViewerGrid provides e.id) {
+                            SearchScreen(vm, { nav.popBackStack() }) { openViewer("search", it) }
+                        }
+                    }
+                    composable("group/{scope}") { e -> com.lumio.gallery.ui.screens.GroupScreen(vm, e.arguments?.getString("scope").orEmpty(), { nav.popBackStack() }) { openScope(it) } }
+                    composable("settings") { SettingsScreen { nav.popBackStack() } }
+                    composable("studio") { CollageScreen(emptyList(), { nav.popBackStack() }, { vm.refresh() }) }
+                    composable(
+                        "grid/{scope}",
+                        arguments = listOf(navArgument("scope") { type = NavType.StringType })
+                    ) { e ->
+                        val s = e.arguments?.getString("scope") ?: "all"
+                        CompositionLocalProvider(LocalViewerGrid provides e.id) {
+                            ScopeScreen(vm, s, false, { navHidden = it }, { nav.popBackStack() }, { openViewer("displayed:$s", it) }, onSearch = { nav.navigate("search") }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
+                        }
+                    }
+                    composable(
+                        "viewer/{scope}/{id}",
+                        arguments = listOf(
+                            navArgument("scope") { type = NavType.StringType },
+                            navArgument("id") { type = NavType.LongType }
+                        )
+                    ) { e ->
+                        val s = e.arguments?.getString("scope") ?: "all"
+                        val id = e.arguments?.getLong("id") ?: 0L
+                        ViewerScreen(vm, s, id, { nav.navigate("edit/${it.id}") }, onBack = { nav.popBackStack() })
+                    }
+                    composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                        val id = e.arguments?.getLong("id") ?: 0L
+                        val item = vm.items.value.firstOrNull { it.id == id }
+                        if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() }, ::openSlideshow)
+                    }
+                    composable("people") {
+                        PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})
+                    }
+                    composable("person/{personId}", arguments = listOf(navArgument("personId") { type = NavType.LongType })) { e ->
+                        val id = e.arguments?.getLong("personId")
+                        PeopleScreen(vm, id, { nav.popBackStack() }, {}, { openViewer("displayed:person_$id", it) })
+                    }
+                    composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
+                    composable("trash") { TrashScreen(vm) { nav.popBackStack() } }
+                    composable("private") { com.lumio.gallery.ui.screens.PrivateAlbumScreen({ nav.popBackStack() }, { vm.refresh() }) }
+                }
+
+                AnimatedVisibility(
+                    visible = showNav,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut()
+                ) {
+                    Box {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        BottomNav(route, onSelect = { destination ->
+                            nav.navigate(destination) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }, onMenu = { menuOpen = true })
+                        MenuPopup(menuOpen, { menuOpen = false }) { destination ->
+                            when (destination) {
+                                "videos", "fav", "recent" -> openScope(destination)
+                                else -> nav.navigate(destination)
+                            }
+                        }
                     }
                 }
+                visibleViewer?.let { session ->
+                    androidx.compose.runtime.key(session) {
+                        GalleryViewerOverlay(session, tiles, vm, onEdit = { nav.navigate("edit/${it.id}") }) { viewer = null }
+                    }
+                }
+                collage?.let { CollageScreen(it, { collage = null }, { vm.refresh() }) }
+                slideshow?.let { (photos, start) -> AlbumSlideshow(photos, start) { slideshow = null } }
             }
         }
-        collage?.let { CollageScreen(it, { collage = null }, { vm.refresh() }) }
-        slideshow?.let { (photos, start) -> AlbumSlideshow(photos, start) { slideshow = null } }
     }
     BackHandler(route in TAB_ROUTES && !tabSelecting && !overlay) {
         val now = SystemClock.elapsedRealtime()

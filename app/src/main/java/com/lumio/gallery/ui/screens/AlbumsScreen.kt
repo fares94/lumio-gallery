@@ -298,13 +298,16 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
                 AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
             )
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TabHeader("Collections", "${entries.size} collections", onSearch)
+    val grid = rememberLazyGridState()
+    val (headerExpanded, headerScroll) = rememberExpandableHeader(grid, true)
+    Column(Modifier.fillMaxSize().statusBarsPadding().nestedScroll(headerScroll)) {
+        TabHeader("Collections", "${entries.size} collections", onSearch, expanded = headerExpanded)
         if (entries.isEmpty()) {
             EmptyState("No collections yet")
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                state = grid,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

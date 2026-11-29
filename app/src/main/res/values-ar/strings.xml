@@ -18,4 +18,32 @@
     <string name="pin_album">تثبيت الألبوم</string>
     <string name="unpin_album">إلغاء تثبيت الألبوم</string>
     <string name="screenshots_all">الكل</string>
+    <string name="delete_recycle_title">نقل %1$s إلى سلة المحذوفات؟</string>
+    <string name="delete_recycle_description">يمكنك استعادة العناصر من سلة المحذوفات.</string>
+    <string name="delete_recycle_action">نقل إلى سلة المحذوفات</string>
+    <string name="delete_cancel">إلغاء</string>
+    <string name="delete_permanent_title">حذف %1$s نهائيًا؟</string>
+    <string name="delete_permanent_description">لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="delete_permanent_action">حذف نهائيًا</string>
+    <plurals name="delete_photos">
+        <item quantity="one">هذه الصورة</item>
+        <item quantity="two">هاتين الصورتين</item>
+        <item quantity="few">%d صور</item>
+        <item quantity="many">%d صورة</item>
+        <item quantity="other">%d صورة</item>
+    </plurals>
+    <plurals name="delete_videos">
+        <item quantity="one">هذا الفيديو</item>
+        <item quantity="two">هذين الفيديوهين</item>
+        <item quantity="few">%d فيديوهات</item>
+        <item quantity="many">%d فيديو</item>
+        <item quantity="other">%d فيديو</item>
+    </plurals>
+    <plurals name="delete_mixed">
+        <item quantity="one">هذا العنصر</item>
+        <item quantity="two">الصورة والفيديو</item>
+        <item quantity="few">%d عناصر من الصور والفيديوهات</item>
+        <item quantity="many">%d عنصرًا من الصور والفيديوهات</item>
+        <item quantity="other">%d عنصر من الصور والفيديوهات</item>
+    </plurals>
 </resources>

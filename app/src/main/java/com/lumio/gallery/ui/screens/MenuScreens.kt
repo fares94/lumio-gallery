@@ -280,7 +280,9 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
             }
         }
     }
-    if (confirmDelete.isNotEmpty()) DeleteMediaDialog(
+    if (confirmDelete.isNotEmpty()) DeleteMediaSheet(
+        items = confirmDelete,
+        permanent = true,
         onCancel = { confirmDelete = emptyList() },
         onDelete = {
             val request = vm.deleteForeverIntent(confirmDelete)

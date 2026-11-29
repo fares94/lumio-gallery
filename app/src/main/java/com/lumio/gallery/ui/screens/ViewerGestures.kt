@@ -7,6 +7,7 @@ import android.view.Window
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -30,7 +31,9 @@ internal fun Modifier.viewerVerticalSwipes(
     onNavigate: (up: Boolean) -> Unit,
     onLevel: (ViewerSwipe, Float) -> Unit,
     onPanelDrag: (Float) -> Unit = {},
-    onPanelDragCancelled: () -> Unit = {}
+    onPanelDragCancelled: () -> Unit = {},
+    onDismissDrag: ((Float, Float) -> Unit)? = null,
+    onDismissCancelled: () -> Unit = {}
 ): Modifier = pointerInput(zoomed, details, video, adjustments) {
     if (zoomed) return@pointerInput
     awaitEachGesture {
@@ -41,9 +44,10 @@ internal fun Modifier.viewerVerticalSwipes(
         var startLevel = 0f
         var distance = 0f
         var panelDragging = false
+        var dismissDragging = false
         try {
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.changes.any { it.id != down.id && it.pressed }) return@awaitEachGesture
                 val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                 if (!change.pressed) break
@@ -54,25 +58,38 @@ internal fun Modifier.viewerVerticalSwipes(
                     if (abs(delta.x) > slop && abs(delta.x) >= abs(delta.y)) return@awaitEachGesture
                     if (abs(delta.y) <= slop) continue
                     vertical = true
-                    if (action != ViewerSwipe.NAVIGATE) startLevel = adjustments.level(action)
+                    if (action != ViewerSwipe.NAVIGATE) {
+                        startLevel = adjustments.level(action)
+                    } else if (!details && delta.y > 0f && onDismissDrag != null) {
+                        dismissDragging = true
+                    } else {
+                        panelDragging = if (details) delta.y > 0f else delta.y < 0f
+                    }
                 }
                 change.consume()
                 distance = delta.y
                 if (action == ViewerSwipe.NAVIGATE) {
-                    panelDragging = panelDragging || (if (details) distance > 0 else distance < 0)
-                    if (panelDragging) onPanelDrag(distance)
+                    if (dismissDragging) onDismissDrag?.invoke(delta.x, distance.coerceAtLeast(0f))
+                    else if (panelDragging) onPanelDrag(distance)
                 } else {
                     val level = adjustments.apply(action, startLevel - distance / (size.height * .65f))
                     if (action == ViewerSwipe.VOLUME && level > startLevel) VideoPlaybackKeys.unmute?.invoke()
                     onLevel(action, level)
                 }
             }
-            if (vertical && action == ViewerSwipe.NAVIGATE && abs(distance) >= 60.dp.toPx()) {
+            if (dismissDragging) {
+                if (distance >= maxOf(75.dp.toPx(), size.height * .13f)) {
+                    dismissDragging = false
+                    onNavigate(false)
+                }
+            } else if (vertical && action == ViewerSwipe.NAVIGATE && abs(distance) >= 60.dp.toPx() &&
+                (!panelDragging || if (details) distance > 0f else distance < 0f)) {
                 panelDragging = false
                 onNavigate(distance < 0)
             }
         } finally {
             if (panelDragging) onPanelDragCancelled()
+            if (dismissDragging) onDismissCancelled()
         }
     }
 }
