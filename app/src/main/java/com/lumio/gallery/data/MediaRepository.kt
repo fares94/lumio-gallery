@@ -30,9 +30,10 @@ class MediaRepository(private val ctx: Context) {
         MediaColumns.DATE_EXPIRES
     )
 
-    fun generation(): Map<String, Pair<String, Long>> = MediaStore.getExternalVolumeNames(ctx).associateWith { volume ->
-        MediaStore.getVersion(ctx, volume) to MediaStore.getGeneration(ctx, volume)
-    }
+    fun generation(): Map<String, Pair<String, Long>> =
+        readVolumeGenerations(MediaStore.getExternalVolumeNames(ctx)) { volume ->
+            MediaStore.getVersion(ctx, volume) to MediaStore.getGeneration(ctx, volume)
+        }
 
     fun load(trashed: Boolean, ids: Set<Long>? = null): List<MediaItem> {
         if (ids != null && ids.size > 200) return ids.chunked(200).flatMap { load(trashed, it.toSet()) }
@@ -93,5 +94,21 @@ class MediaRepository(private val ctx: Context) {
             }
         }
         return out
+    }
+}
+
+internal fun readVolumeGenerations(
+    volumes: Set<String>,
+    read: (String) -> Pair<String, Long>
+): Map<String, Pair<String, Long>> = buildMap {
+    for (volume in volumes) {
+        try {
+            put(volume, read(volume))
+        } catch (error: IllegalArgumentException) {
+            // StorageManager and MediaProvider update their mounted-volume lists independently.
+            if (volume == MediaStore.VOLUME_EXTERNAL_PRIMARY || error.message != "Volume $volume not found") {
+                throw error
+            }
+        }
     }
 }

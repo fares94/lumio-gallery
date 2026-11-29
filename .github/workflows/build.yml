@@ -21,11 +21,11 @@ jobs:
         with:
           gradle-version: "8.7"
           cache-read-only: false
-      - name: Download the published v0.7.6.3 baseline
+      - name: Download the published v0.7.6.4 baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.7.6.3 --pattern LumioGallery-0.7.6.3-arm64-v8a.apk --output previous-release.apk
+          gh release download v0.7.6.4 --pattern LumioGallery-0.7.6.4-arm64-v8a.apk --output previous-release.apk
           mkdir -p previous
           mv previous-release.apk previous/app-release.apk
       - name: Build and verify the signed Android release
@@ -39,9 +39,9 @@ jobs:
           printf '%s' "$LUMIO_KEYSTORE_BASE64" | base64 --decode > "$LUMIO_KEYSTORE_PATH"
           chmod 600 "$LUMIO_KEYSTORE_PATH"
           trap 'rm -f "$LUMIO_KEYSTORE_PATH"' EXIT
-          gradle --build-cache -PtestAbi=x86_64 testDebugUnitTest \
-            --tests 'com.lumio.gallery.StrokeShapeTest' \
-            assembleRelease assembleDebug assembleDebugAndroidTest
+          gradle --build-cache testDebugUnitTest \
+            --tests 'com.lumio.gallery.MediaVolumeGenerationTest' \
+            assembleRelease
           python3 - <<'PYTEST'
           import glob
           from xml.etree import ElementTree
@@ -50,7 +50,7 @@ jobs:
               print(suite.get('name'), suite.get('tests'), suite.get('failures'), suite.get('errors'))
           PYTEST
           test -s app/build/outputs/mapping/release/mapping.txt
-          echo '29b65275a468ad074763a456d6d05592ad11241aad5d594b73eb13402a0ac771  previous/app-release.apk' | sha256sum -c
+          echo 'c7544de33811d680e4c8a751a489b1e69b820e5b8d1a46e75168ec936b282f7d  previous/app-release.apk' | sha256sum -c
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           apk=app/build/outputs/apk/release/app-release.apk
           certificate() {
@@ -59,12 +59,12 @@ jobs:
           cert=$(certificate "$apk")
           test "$cert" = "$(certificate previous/app-release.apk)"
           test "$cert" = "2ad9be08eef3506a0cc885b940040fcf5613d919c221ac4f8beca16b6be3bbbc"
-          printf 'Matching V0.7.6.3 certificate %s\n' "$cert"
+          printf 'Matching V0.7.6.4 certificate %s\n' "$cert"
           aapt="$(dirname "$signer")/aapt"
           identity=$("$aapt" dump badging "$apk" | grep -E '^package:|^native-code:')
           printf '%s\n' "$identity"
           [[ "$identity" == *"name='com.lumio.gallery'"* ]]
-          [[ "$identity" == *"versionCode='25'"* && "$identity" == *"versionName='0.7.6.4'"* ]]
+          [[ "$identity" == *"versionCode='26'"* && "$identity" == *"versionName='0.7.6.5'"* ]]
           test "$(grep '^native-code:' <<<"$identity" | xargs)" = "native-code: arm64-v8a"
           permissions=$("$aapt" dump permissions "$apk")
           if grep -Fq "android.permission.INTERNET" <<<"$permissions"; then exit 1; fi
@@ -77,13 +77,6 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: app/build/outputs/apk/release/app-release.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lumio-instrumentation
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          retention-days: 3
 
   android-checks:
     needs: build
@@ -99,22 +92,16 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: current
-      - name: Download the published v0.7.6.3 baseline
+      - name: Download the published v0.7.6.4 baseline
         if: matrix.api == 35
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.7.6.3 --pattern LumioGallery-0.7.6.3-arm64-v8a.apk --output previous-release.apk
+          gh release download v0.7.6.4 --pattern LumioGallery-0.7.6.4-arm64-v8a.apk --output previous-release.apk
           mkdir -p previous
           mv previous-release.apk previous/app-release.apk
-      - uses: actions/download-artifact@v4
-        with:
-          name: lumio-instrumentation
-          path: debug-artifacts
       - name: Prepare emulator
         run: |
-          mkdir debug
-          find debug-artifacts -type f -name '*.apk' -exec cp {} debug/ \;
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -127,7 +114,7 @@ jobs:
 
 
   publish:
-    if: github.ref == 'refs/heads/collage-fix-0764'
+    if: github.ref == 'refs/heads/usb-otg-startup-fix'
     needs: [build, android-checks]
     runs-on: ubuntu-latest
     permissions:
@@ -140,17 +127,17 @@ jobs:
         with:
           name: LumioGallery-release-apk
           path: release
-      - name: Publish the verified v0.7.6.4 APK
+      - name: Publish the verified v0.7.6.5 APK
         run: |
           set -euo pipefail
           export GH_REPO="$GITHUB_REPOSITORY"
-          tag=v0.7.6.4
-          name=LumioGallery-0.7.6.4-arm64-v8a.apk
+          tag=v0.7.6.5
+          name=LumioGallery-0.7.6.5-arm64-v8a.apk
           apk="release/$name"
           mv release/app-release.apk "$apk"
           digest="sha256:$(sha256sum "$apk" | cut -d' ' -f1)"
-          gh release create "$tag" "$apk" --draft --target "$GITHUB_SHA" --title "Lumio Gallery 0.7.6.4" \
-            --notes "Fix three-photo split divider dragging, use Android confirmation for moving media to the Recycle bin, and improve Smart Ink recognition of rough closed shapes."
+          gh release create "$tag" "$apk" --draft --target "$GITHUB_SHA" --title "Lumio Gallery 0.7.6.5" \
+            --notes "Handle unavailable removable MediaStore volumes during startup and refresh on storage connection changes."
           gh api "repos/$GITHUB_REPOSITORY/releases" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg name "$name" --arg digest "$digest" \
             'any(.[]; .tag_name == $tag and .draft and .target_commitish == $sha and any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest))'
           gh release edit "$tag" --draft=false

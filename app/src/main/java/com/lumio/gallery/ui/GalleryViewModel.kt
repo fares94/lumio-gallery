@@ -6,6 +6,8 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -204,6 +206,15 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private var generation: Map<String, Pair<String, Long>>? = null
     private val pendingIds = mutableSetOf<Long>()
     private var collectionChanged = false
+    private val storageManager = app.getSystemService(StorageManager::class.java)
+    private val volumeCallback = object : StorageManager.StorageVolumeCallback() {
+        override fun onStateChanged(volume: StorageVolume) {
+            if (!volume.isPrimary) {
+                collectionChanged = true
+                queueRefresh()
+            }
+        }
+    }
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean, uris: Collection<Uri>, flags: Int) {
             for (uri in uris) {
@@ -219,6 +230,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         app.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, observer)
         app.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         app.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        storageManager?.registerStorageVolumeCallback(app.mainExecutor, volumeCallback)
         TrashWorker.schedule(app)
         viewModelScope.launch(Dispatchers.IO) { IndexUpdates.revision.sample(4000).collect { loadSearchCache(_items.value) } }
     }
@@ -290,6 +302,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         MediaStore.createDeleteRequest(cr, batchUris(list)).intentSender
 
     override fun onCleared() {
+        storageManager?.unregisterStorageVolumeCallback(volumeCallback)
         searchIndex.close()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
     }

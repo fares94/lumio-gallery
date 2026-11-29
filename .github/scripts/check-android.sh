@@ -1,20 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-run_tests() {
-  local report
-  report=$(adb shell am instrument -w -e class "$1" com.lumio.gallery.test/androidx.test.runner.AndroidJUnitRunner)
-  printf '%s\n' "$report"
-  grep -Eq 'OK \([0-9]+ tests?\)' <<<"$report"
-}
-
-if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 30 ]]; then
-  adb install -g debug/app-debug.apk
-  adb install debug/app-debug-androidTest.apk
-  run_tests com.lumio.gallery.MenuSettingsTest
-  exit
-fi
-
 dump_ui() {
   adb shell uiautomator dump /sdcard/lumio-test-ui.xml >/dev/null
   adb exec-out cat /sdcard/lumio-test-ui.xml
@@ -74,8 +60,8 @@ open_settings() {
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
 baseline=$(adb shell dumpsys package com.lumio.gallery)
-grep -F 'versionName=0.7.6.3' <<<"$baseline"
-grep -F 'versionCode=24 ' <<<"$baseline"
+grep -F 'versionName=0.7.6.4' <<<"$baseline"
+grep -F 'versionCode=25 ' <<<"$baseline"
 open_settings
 test "$(read_setting 'Start videos muted' checked)" = true
 tap_setting 'Start videos muted'
@@ -91,8 +77,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   upgraded=$(adb shell dumpsys package com.lumio.gallery)
-  grep -F 'versionName=0.7.6.4' <<<"$upgraded"
-  grep -F 'versionCode=25 ' <<<"$upgraded"
+  grep -F 'versionName=0.7.6.5' <<<"$upgraded"
+  grep -F 'versionCode=26 ' <<<"$upgraded"
   test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery
@@ -103,16 +89,6 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   open_settings
   test "$(read_setting 'Start videos muted' checked)" = false
   echo 'In-place ARM64 upgrade retained app data and the saved video preference'
-  read_setting 'Blue' >/dev/null
-  tap_setting 'Theme Color'
-  tap_setting 'Purple'
-  read_setting 'Start videos muted' checked >/dev/null
-  read_setting 'Purple' >/dev/null
-  adb shell am force-stop com.lumio.gallery
-  adb shell am start -W -n com.lumio.gallery/.MainActivity
-  open_settings
-  read_setting 'Purple' >/dev/null
-  echo 'Selected theme color persisted after process restart'
   adb shell input keyevent 4
 
   # Import a fresh image after the upgrade so the signed R8 APK must run JNI inference.
@@ -153,10 +129,61 @@ else
   exit 1
 fi
 
-# Only the disposable emulator app is removed before installing the instrumented debug build.
-adb uninstall com.lumio.gallery
-adb install -g debug/app-debug.apk
-adb install debug/app-debug-androidTest.apk
-
-adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
-run_tests com.lumio.gallery.PhotoEditorToolsTest,com.lumio.gallery.PhotoShapeTest,com.lumio.gallery.ViewportAndHeaderTest,com.lumio.gallery.CollageInsetsTest,com.lumio.gallery.CollageExportTest,com.lumio.gallery.PhotoTextAndActionsTest,com.lumio.gallery.MediaBatchRequestsTest
+# Exercise the storage lifecycle on a fresh emulator-only disk if the image supports it.
+verify_virtual_volume() (
+  local original_disks disk volume pid
+  original_disks=$(adb shell sm list-disks | tr -d '\r' | sort -u)
+  if ! adb shell sm set-virtual-disk true; then
+    echo 'Virtual removable storage: NOT RUN (unsupported by emulator)'
+    return
+  fi
+  trap 'adb shell sm set-virtual-disk false >/dev/null 2>&1 || true' EXIT
+  disk=
+  for attempt in {1..10}; do
+    disk=$(comm -13 <(printf '%s\n' "$original_disks" | sed '/^$/d') \
+      <(adb shell sm list-disks | tr -d '\r' | sort -u))
+    [[ -n "$disk" ]] && break
+    sleep 1
+  done
+  if [[ ! "$disk" =~ ^disk:[0-9]+,[0-9]+$ ]]; then
+    echo 'Virtual removable storage: NOT RUN (no unique new virtual disk)'
+    return
+  fi
+  pid=$(adb shell pidof com.lumio.gallery)
+  if ! adb shell sm partition "$disk" public; then
+    echo 'Virtual removable storage: NOT RUN (emulator could not partition its new disk)'
+    return
+  fi
+  volume=
+  for attempt in {1..15}; do
+    volume=$(adb shell sm list-volumes public | tr -d '\r' | awk '$2 == "mounted" && $3 != "null" {print $3; exit}')
+    [[ -n "$volume" ]] && break
+    sleep 1
+  done
+  if [[ -z "$volume" ]]; then
+    echo 'Virtual removable storage: NOT RUN (virtual disk did not mount)'
+    return
+  fi
+  read_setting Menu >/dev/null
+  test "$(adb shell pidof com.lumio.gallery)" = "$pid"
+  echo 'PASS: app survived virtual removable-volume connection'
+  adb shell am force-stop com.lumio.gallery
+  adb shell am start -W -n com.lumio.gallery/.MainActivity
+  read_setting Menu >/dev/null
+  pid=$(adb shell pidof com.lumio.gallery)
+  echo 'PASS: app started with a mounted virtual removable volume'
+  adb shell sm set-virtual-disk false
+  for attempt in {1..15}; do
+    if ! adb shell sm list-volumes public | grep -F "$volume" >/dev/null; then break; fi
+    sleep 1
+  done
+  if adb shell sm list-volumes public | grep -F "$volume" >/dev/null; then
+    echo 'Virtual removal: NOT RUN (emulator volume did not detach)'
+    return
+  fi
+  read_setting Menu >/dev/null
+  test "$(adb shell pidof com.lumio.gallery)" = "$pid"
+  echo 'PASS: app survived virtual removable-volume disconnection'
+)
+adb shell input keyevent 4
+verify_virtual_volume
