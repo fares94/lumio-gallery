@@ -245,7 +245,7 @@ internal fun SharedTransitionScope.ViewerFlyingImage(flight: ViewerFlight) {
                     .sharedBounds(rememberSharedContentState(flight), this@AnimatedContent,
                         enter = fadeIn(tween(FlightDuration)), exit = fadeOut(tween(FlightDuration)),
                         boundsTransform = { _, _ -> tween(FlightDuration) },
-                        resizeMode = SharedTransitionScope.ResizeMode.Remeasure)
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds)
                     .size(with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() }),
                 contentScale = ContentScale.Crop
             )
