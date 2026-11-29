@@ -3,6 +3,7 @@ package com.lumio.gallery
 import android.content.res.Configuration
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,10 +59,12 @@ class CollageInsetsTest {
     }
 
     @Test fun layoutCardsUseArabicLabelsAndRtlOrderInDarkTheme() {
-        val config = Configuration(compose.activity.resources.configuration).apply { setLocale(Locale("ar")) }
-        val arabic = compose.activity.createConfigurationContext(config)
+        val activity = compose.activity
+        val config = Configuration(activity.resources.configuration).apply { setLocale(Locale("ar")) }
+        val arabic = activity.createConfigurationContext(config)
         compose.setContent {
             CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides activity,
                 LocalContext provides arabic,
                 LocalConfiguration provides config,
                 LocalLayoutDirection provides LayoutDirection.Rtl
