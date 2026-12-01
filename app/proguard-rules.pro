@@ -8,3 +8,6 @@
 -keep class com.lumio.gallery.data.TrashWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+-keep class com.lumio.gallery.widget.PhotoWidgetWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
