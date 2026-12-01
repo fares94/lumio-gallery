@@ -2,7 +2,11 @@ package com.lumio.gallery
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lumio.gallery.data.ShareTools
+import com.lumio.gallery.data.imageFormats
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.data.PhotoEdit
 import com.lumio.gallery.data.PhotoTextOverlay
@@ -29,6 +33,34 @@ class PhotoTextAndActionsTest {
                 assertEquals(Color.BLACK, source.getPixel(350, 160))
             } finally { rendered.recycle() }
         } finally { source.recycle() }
+    }
+
+    @Test fun editedPhotoShareUsesContentUriAndFullResolutionRender() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val source = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        val edited = renderPhoto(source, PhotoEdit(rotation = 90))
+        try {
+            val uri = ShareTools.image(context, edited, imageFormats[1], 100, "Lumio_Edit_Test_")
+            try {
+                assertEquals("content", uri.scheme)
+                assertEquals(context.packageName + ".share", uri.authority)
+                val output = checkNotNull(context.contentResolver.openInputStream(uri)).use {
+                    checkNotNull(BitmapFactory.decodeStream(it))
+                }
+                try {
+                    assertEquals(80, output.width)
+                    assertEquals(160, output.height)
+                    assertEquals(160, source.width)
+                } finally {
+                    output.recycle()
+                }
+            } finally {
+                context.contentResolver.delete(uri, null, null)
+            }
+        } finally {
+            if (edited !== source) edited.recycle()
+            source.recycle()
+        }
     }
 
     @Test fun selectionOffersCollageOnlyForTwoSupportedPhotos() {

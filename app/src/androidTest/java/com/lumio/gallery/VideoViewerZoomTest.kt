@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -39,6 +40,7 @@ class VideoViewerZoomTest {
             lateinit var player: ExoPlayer
             val zoomed = AtomicBoolean()
             val taps = AtomicInteger()
+            val rotation = mutableIntStateOf(0)
             compose.setContent {
                 val context = LocalContext.current
                 val exo = remember {
@@ -54,10 +56,11 @@ class VideoViewerZoomTest {
                 }
                 Box(Modifier.fillMaxSize().testTag("video")) {
                     ZoomVideo(exo, active = true, keepScreenOn = false, allowZoom = true,
-                        onTap = { taps.incrementAndGet() }, onZoomed = { zoomed.set(it) })
+                        onTap = { taps.incrementAndGet() }, onZoomed = { zoomed.set(it) }, rotation = rotation.intValue)
                 }
             }
             compose.waitUntil(12_000) { compose.runOnIdle { player.playbackState == Player.STATE_READY } }
+            compose.runOnIdle { rotation.intValue = 90 }
             val surface = compose.onNodeWithTag("video")
             surface.performTouchInput { doubleClick(center) }
             compose.waitUntil(3_000) { zoomed.get() }

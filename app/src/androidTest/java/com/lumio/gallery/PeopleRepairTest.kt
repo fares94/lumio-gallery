@@ -56,6 +56,28 @@ class PeopleRepairTest {
         assertEquals(listOf(1L), db.values("SELECT reviewed FROM people"))
     }
 
+    @Test fun presenceOnlyKeepsSavedAssignmentsAndDoesNotLinkNewPhotos() = database { db ->
+        val matcher = PeopleMatcher(encryption)
+        db.record("saved", "original", "original-hash")
+        matcher.addFaces(db, "saved", "original", "original-hash", listOf(face))
+        val person = db.values("SELECT person FROM faces").single()
+        db.update("people", ContentValues().apply {
+            put("name", encryption.encode("person", "Saved name".toByteArray()))
+            put("reviewed", 1)
+        }, "id=?", arrayOf(person.toString()))
+
+        db.record("another")
+        matcher.addFaces(db, "another", "another", "", listOf(face), matchBetweenPhotos = false)
+        db.record("updated", "original", "original-hash")
+        matcher.addFaces(db, "updated", "original", "original-hash", listOf(face), matchBetweenPhotos = false)
+        db.delete("records", "k=?", arrayOf("saved"))
+
+        assertEquals(listOf(person), db.values("SELECT person FROM faces WHERE media_key='updated'"))
+        assertEquals(listOf(1L), db.values("SELECT COUNT(*) FROM pending_faces WHERE media_key='another'"))
+        assertEquals(listOf(person), db.values("SELECT id FROM people WHERE reviewed=1"))
+        assertTrue(db.values("SELECT person FROM face_suggestions").isEmpty())
+    }
+
     @Test fun repairDeduplicatesRowsAndMergesOnlyUnreviewedGroups() = database { db ->
         val matcher = PeopleMatcher(encryption)
         db.record("one")
