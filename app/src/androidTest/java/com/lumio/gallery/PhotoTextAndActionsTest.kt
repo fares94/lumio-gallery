@@ -3,25 +3,16 @@ package com.lumio.gallery
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.data.PhotoEdit
 import com.lumio.gallery.data.PhotoTextOverlay
 import com.lumio.gallery.data.PhotoTextPlacement
 import com.lumio.gallery.data.renderPhoto
-import com.lumio.gallery.ui.screens.DeleteMediaSheet
 import com.lumio.gallery.ui.screens.canCreateCollage
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
 
 class PhotoTextAndActionsTest {
-    @get:Rule val compose = createComposeRule()
-
     @Test fun tintBackgroundAndFreePositionAppearInFullSizeRender() {
         val source = Bitmap.createBitmap(500, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         try {
@@ -48,27 +39,5 @@ class PhotoTextAndActionsTest {
         assertFalse(canCreateCollage(listOf(first)))
         assertFalse(canCreateCollage(listOf(first, second.copy(isVideo = true, mime = "video/mp4"))))
         assertFalse(canCreateCollage(listOf(first, second.copy(mime = "image/svg+xml"))))
-    }
-
-    @Test fun permanentDeleteKeepsItsAppConfirmation() {
-        val visible = mutableStateOf(true)
-        var deletions = 0
-        val photo = MediaItem(1, Uri.parse("content://media/images/1"), "photo.jpg", 1L,
-            false, "image/jpeg", 1L, "Camera", 0, 100L, 40, 40)
-        compose.setContent {
-            MaterialTheme {
-                if (visible.value) DeleteMediaSheet(
-                    items = listOf(photo),
-                    permanent = true,
-                    onCancel = { visible.value = false },
-                    onDelete = { deletions++; visible.value = false }
-                )
-            }
-        }
-        compose.onNodeWithText("Permanently delete this photo?").assertExists()
-        compose.onNodeWithText("Cancel").performClick()
-        compose.runOnIdle { assertEquals(0, deletions); visible.value = true }
-        compose.onNodeWithText("Delete permanently", substring = false).performClick()
-        compose.runOnIdle { assertEquals(1, deletions) }
     }
 }

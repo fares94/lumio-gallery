@@ -304,7 +304,6 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     val expired by vm.expiredTrash.collectAsState()
     val days by vm.trashDays.collectAsState()
     var selected by remember { mutableStateOf(setOf<Long>()) }
-    var confirmDelete by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var requestInProgress by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         requestInProgress = false
@@ -326,7 +325,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(title = "Recycle bin", subtitle = "${trash.size} items · 15 days", onBack = onBack)
-            if(expired.isNotEmpty())TextButton(enabled = !requestInProgress, onClick={confirmDelete=expired}){Text("Review expired items")}
+            if(expired.isNotEmpty())TextButton(enabled = !requestInProgress, onClick={launchRequest { vm.deleteForeverIntent(expired) }}){Text("Review expired items")}
             if (trash.isEmpty()) {
                 EmptyState("Recycle bin is empty")
             } else {
@@ -354,7 +353,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                         Text("  Restore $suffix")
                     }
                     Button(enabled = !requestInProgress, onClick = {
-                        confirmDelete = target
+                        launchRequest { vm.deleteForeverIntent(target) }
                     }) {
                         Icon(Icons.Outlined.DeleteForever, null)
                         Text("  Delete $suffix")
@@ -363,14 +362,5 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
             }
         }
     }
-    if (confirmDelete.isNotEmpty()) DeleteMediaSheet(
-        items = confirmDelete,
-        permanent = true,
-        onCancel = { confirmDelete = emptyList() },
-        onDelete = {
-            val batch = confirmDelete
-            confirmDelete = emptyList()
-            launchRequest { vm.deleteForeverIntent(batch) }
-        }
-    )
+
 }
