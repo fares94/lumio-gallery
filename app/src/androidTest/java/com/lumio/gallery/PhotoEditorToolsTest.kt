@@ -82,7 +82,9 @@ class PhotoEditorToolsTest {
                 down(sample(0))
                 for (i in 1..37) moveTo(0, sample(i))
             }
-            android.os.SystemClock.sleep(700)
+            val holdUntil = android.os.SystemClock.uptimeMillis() + 700
+            compose.mainClock.advanceTimeBy(800)
+            compose.waitUntil(3_000) { android.os.SystemClock.uptimeMillis() >= holdUntil }
             assertEquals(0, ticks.get())
             preview.performTouchInput { up() }
             compose.onNodeWithContentDescription("More").performClick()
@@ -138,7 +140,9 @@ class PhotoEditorToolsTest {
                 moveTo(0, center + Offset(0f, height * .04f))
                 moveTo(0, center + Offset(width * .33f, 0f))
             }
-            android.os.SystemClock.sleep(700)
+            val holdUntil = android.os.SystemClock.uptimeMillis() + 700
+            compose.mainClock.advanceTimeBy(800)
+            compose.waitUntil(3_000) { android.os.SystemClock.uptimeMillis() >= holdUntil }
             assertEquals(0, ticks.get())
             preview.performTouchInput { up() }
             fun centerColor(): Int {

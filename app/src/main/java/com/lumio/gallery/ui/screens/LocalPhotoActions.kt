@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -155,27 +156,67 @@ internal fun CreatePhotoPdf(photos: List<MediaItem>, onClose: () -> Unit) {
                 if (order.size > 200) Text(stringResource(R.string.pdf_limit))
                 if (error) Text(stringResource(R.string.export_failed))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                LazyColumn(Modifier.heightIn(max = 360.dp), state = state) {
+                var source by remember { mutableStateOf<String?>(null) }
+                var destination by remember { mutableStateOf<String?>(null) }
+                LazyColumn(Modifier.heightIn(max = 360.dp).pointerInput(state, busy) {
+                    if (busy) return@pointerInput
+                    var position = 0f
+                    var scrolling: Job? = null
+                    val edge = 36.dp.toPx()
+                    fun updateTarget() {
+                        destination = state.layoutInfo.visibleItemsInfo.minByOrNull {
+                            kotlin.math.abs(it.offset + it.size / 2f - position)
+                        }?.key as? String
+                    }
+                    fun finish() {
+                        scrolling?.cancel()
+                        source = null
+                        destination = null
+                    }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { point ->
+                            position = point.y
+                            source = state.layoutInfo.visibleItemsInfo.firstOrNull {
+                                position >= it.offset && position < it.offset + it.size
+                            }?.key as? String
+                            updateTarget()
+                            scrolling = scope.launch {
+                                while (isActive && source != null) {
+                                    val height = state.layoutInfo.viewportEndOffset.toFloat()
+                                    val scroll = when {
+                                        position < edge -> -edge / 4f
+                                        position > height - edge -> edge / 4f
+                                        else -> 0f
+                                    }
+                                    if (scroll != 0f) { state.scrollBy(scroll); updateTarget() }
+                                    delay(32)
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            val from = order.indexOfFirst { it.uri.toString() == source }
+                            val to = order.indexOfFirst { it.uri.toString() == destination }
+                            if (from >= 0 && to >= 0 && from != to) {
+                                order = order.toMutableList().apply { add(to, removeAt(from)) }
+                            }
+                            finish()
+                        },
+                        onDragCancel = ::finish
+                    ) { change, motion ->
+                        if (source != null) {
+                            change.consume()
+                            position += motion.y
+                            updateTarget()
+                        }
+                    }
+                }, state = state) {
                     items(order, key = { it.uri.toString() }) { photo ->
                         ListItem(
                             headlineContent = { Text(photo.name, maxLines = 1) },
                             leadingContent = { AsyncImage(photo.uri, null, Modifier.size(44.dp)) },
-                            modifier = Modifier.pointerInput(photo.uri, busy) {
-                                if (busy) return@pointerInput
-                                var vertical = 0f
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { vertical = 0f },
-                                    onDragEnd = {
-                                        val from = order.indexOf(photo)
-                                        val origin = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == photo.uri.toString() }
-                                        if (origin != null && from >= 0) {
-                                            val center = origin.offset + origin.size / 2 + vertical
-                                            val to = state.layoutInfo.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - center) }?.index
-                                            if (to != null && to != from) order = order.toMutableList().apply { add(to, removeAt(from)) }
-                                        }
-                                    }
-                                ) { change, movement -> change.consume(); vertical += movement.y }
-                            }
+                            colors = ListItemDefaults.colors(containerColor =
+                                if (photo.uri.toString() == destination) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surface)
                         )
                     }
                 }

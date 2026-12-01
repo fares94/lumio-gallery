@@ -114,7 +114,7 @@ internal fun MenuPopup(
                                 val shortcut = shortcuts.getValue(destination)
                                 Column(
                                     Modifier.weight(1f)
-                                        .shortcutDrag(destination, drag, navigation.tabs + navigation.menu, {},
+                                        .shortcutDrag(destination, drag, navigation.tabs + navigation.menu, null,
                                             { from, to -> onChange(navigation.drop(from, to)) })
                                         .clip(MaterialTheme.shapes.small)
                                         .background(if (drag.target == destination) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)

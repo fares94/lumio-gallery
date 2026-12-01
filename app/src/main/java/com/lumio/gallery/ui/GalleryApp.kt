@@ -223,7 +223,7 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
                         }
                         BottomNav(active, onSelect = { menuOpen = false; openShortcut(it, asTab = true) },
                             onMenu = { menuOpen = !menuOpen }, tabs = navigation.tabs, drag = drag,
-                            targets = navigation.tabs + navigation.menu, onDragStart = { menuOpen = true },
+                            targets = navigation.tabs + navigation.menu, onDragAbove = { menuOpen = true },
                             onDrop = { from, to -> update(navigation.drop(from, to)) })
                     }
                 }

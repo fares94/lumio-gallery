@@ -217,7 +217,7 @@ class CollageInsetsTest {
         compose.onNodeWithText("Layout").performClick()
         compose.onNodeWithText("Freeform").performClick()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.onNodeWithText("Are you sure you want to discard your changes?").assertIsDisplayed()
+        compose.onNodeWithText("Your unsaved changes will be lost.").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Freeform").assertIsSelected()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)

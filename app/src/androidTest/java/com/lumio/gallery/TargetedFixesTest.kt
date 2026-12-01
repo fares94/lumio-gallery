@@ -91,6 +91,57 @@ class TargetedFixesTest {
         assertEquals(listOf(items.take(2)), groups)
     }
 
+    @Test fun clipboardCopyUsesProviderAndKeepsTheImageBytes() = kotlinx.coroutines.runBlocking {
+        val pixel = Bitmap.createBitmap(25, 15, Bitmap.Config.ARGB_8888)
+        val original = try {
+            writeMedia(context, "clipboard_${System.nanoTime()}.png", "image/png", "Pictures/LumioTest") {
+                check(pixel.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { pixel.recycle() }
+        val resolver = context.contentResolver
+        try {
+            val item = MediaRepository(context).load(false, photosOnly = true).single {
+                it.uri.lastPathSegment == original.lastPathSegment
+            }
+            val copy = com.lumio.gallery.data.ShareTools.clipboardImage(context, item)
+            try {
+                assertEquals("content", copy.scheme)
+                assertEquals(context.packageName + ".share", copy.authority)
+                val clip = android.content.ClipData.newUri(resolver, "Image", copy)
+                assertTrue(clip.description.hasMimeType("image/png"))
+                assertArrayEquals(
+                    resolver.openInputStream(original)!!.use { it.readBytes() },
+                    resolver.openInputStream(clip.getItemAt(0).uri)!!.use { it.readBytes() }
+                )
+            } finally { resolver.delete(copy, null, null) }
+        } finally { resolver.delete(original, null, null) }
+    }
+
+    @Test fun privatePhotoCopyRemovesLocationAndKeepsUprightPixels() {
+        val file = java.io.File.createTempFile("private_share", ".jpg", context.cacheDir)
+        val bitmap = Bitmap.createBitmap(100, 40, Bitmap.Config.ARGB_8888)
+        try {
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
+            val exif = androidx.exifinterface.media.ExifInterface(file)
+            exif.setLatLong(29.38, 47.98)
+            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+            exif.saveAttributes()
+            val item = com.lumio.gallery.data.MediaItem(1, android.net.Uri.fromFile(file), "private.jpg",
+                0, false, "image/jpeg", 0, "", 0, file.length(), 100, 40)
+            val copy = com.lumio.gallery.data.ShareTools.sanitized(context, item)
+            try {
+                context.contentResolver.openInputStream(copy)!!.use {
+                    assertNull(androidx.exifinterface.media.ExifInterface(it).latLong)
+                }
+                val upright = com.lumio.gallery.data.readBitmap(context, copy)
+                try { assertEquals(40, upright.width); assertEquals(100, upright.height) }
+                finally { upright.recycle() }
+                assertNotNull(androidx.exifinterface.media.ExifInterface(file).latLong)
+            } finally { context.contentResolver.delete(copy, null, null) }
+        } finally { bitmap.recycle(); file.delete() }
+    }
+
     @Test fun nativePdfKeepsPageOrderAndAspectRatios() = kotlinx.coroutines.runBlocking {
         val file = java.io.File.createTempFile("pages", ".pdf", context.cacheDir)
         try {

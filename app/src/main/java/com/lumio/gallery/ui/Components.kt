@@ -441,7 +441,7 @@ fun SelectionBar(
 @Composable
 internal fun BottomNav(
     current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit, tabs: List<String> = NavigationShortcuts.defaults.tabs,
-    drag: ShortcutDrag? = null, targets: List<String> = tabs, onDragStart: () -> Unit = {},
+    drag: ShortcutDrag? = null, targets: List<String> = tabs, onDragAbove: () -> Unit = {},
     onDrop: (String, String) -> Unit = { _, _ -> }
 ) {
     val colors = MaterialTheme.colorScheme
@@ -463,7 +463,7 @@ internal fun BottomNav(
                     label = "tabBg"
                 )
                 Column(
-                    modifier = Modifier.weight(1f).testTag("bottom-nav-${route}").then(if (route == "menu") Modifier else Modifier.shortcutDrag(route, drag, targets, onDragStart, onDrop)).clip(MaterialTheme.shapes.large).background(bg)
+                    modifier = Modifier.weight(1f).testTag("bottom-nav-${route}").then(if (route == "menu") Modifier else Modifier.shortcutDrag(route, drag, targets, onDragAbove, onDrop)).clip(MaterialTheme.shapes.large).background(bg)
                         .clickable { if (route == "menu") onMenu() else onSelect(route) }.padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {

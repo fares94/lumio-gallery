@@ -7,6 +7,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,10 +89,10 @@ internal class ShortcutDrag {
 @Composable
 internal fun Modifier.shortcutDrag(
     route: String, drag: ShortcutDrag?, targets: List<String>,
-    onStart: () -> Unit, onDrop: (String, String) -> Unit
+    onDragAbove: (() -> Unit)?, onDrop: (String, String) -> Unit
 ): Modifier {
     if (drag == null) return this
-    val start by rememberUpdatedState(onStart)
+    val reveal by rememberUpdatedState(onDragAbove)
     val drop by rememberUpdatedState(onDrop)
     val actions = targets.filterNot { it == route }.map { target ->
         val label = androidx.compose.ui.res.stringResource(R.string.nav_drop_at,
@@ -109,7 +110,6 @@ internal fun Modifier.shortcutDrag(
                 onDragStart = { offset ->
                     point = (drag.bounds[route]?.topLeft ?: Offset.Zero) + offset
                     drag.target = route
-                    start()
                 },
                 onDragEnd = {
                     drag.target?.let { drop(route, it) }
@@ -119,6 +119,7 @@ internal fun Modifier.shortcutDrag(
             ) { change, delta ->
                 change.consume()
                 point += delta
+                if (drag.bounds[route]?.let { point.y < it.top - 8.dp.toPx() } == true) reveal?.invoke()
                 drag.target = drag.bounds.entries.firstOrNull { it.value.contains(point) }?.key
             }
         }

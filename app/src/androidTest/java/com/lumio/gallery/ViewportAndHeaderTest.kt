@@ -88,7 +88,9 @@ class ViewportAndHeaderTest {
         android.os.SystemClock.sleep(260)
         ink.performTouchInput { moveTo(0, center + Offset(width * .35f, 0f)) }
         android.os.SystemClock.sleep(270)
-        android.os.SystemClock.sleep(400)
+        val holdUntil = android.os.SystemClock.uptimeMillis() + 450
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitUntil(3_000) { android.os.SystemClock.uptimeMillis() >= holdUntil }
         ink.performTouchInput { up() }
         compose.runOnIdle {
             assertEquals(2, strokes.size)
