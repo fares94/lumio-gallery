@@ -69,7 +69,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun setHiddenAlbums(ids: Set<String>) {
         _hiddenAlbums.value = ids
         albumStore.setHidden(ids)
-        com.lumio.gallery.widget.WidgetPhotos.clearAndRefresh(app)
+        com.lumio.gallery.widget.WidgetPhotos.clearAndRefresh(getApplication<Application>())
     }
     fun setEssentialAlbums(ids: Set<String>) { _essentialAlbums.value = ids; albumStore.setEssentials(ids) }
     fun albumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> =

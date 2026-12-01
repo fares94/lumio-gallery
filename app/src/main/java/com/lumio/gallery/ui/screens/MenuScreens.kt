@@ -21,7 +21,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Category
@@ -123,7 +122,7 @@ fun MenuPopup(expanded: Boolean, onDismiss: () -> Unit, onDestination: (String) 
     Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Surface(
             modifier = Modifier.width(width),
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shadowElevation = 8.dp
         ) {
@@ -132,7 +131,7 @@ fun MenuPopup(expanded: Boolean, onDismiss: () -> Unit, onDestination: (String) 
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                         row.forEach { (icon, label, destination) ->
                             Column(
-                                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable {
+                                Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable {
                                     onDismiss()
                                     onDestination(destination)
                                 }.padding(horizontal = 2.dp, vertical = 8.dp),
@@ -284,10 +283,10 @@ fun ShotTypesScreen(vm: GalleryViewModel, onScope: (String) -> Unit, onBack: () 
                         AsyncImage(
                             model = remember(cover.uri) { ImageRequest.Builder(ctx).data(cover.uri).size(160).build() },
                             contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
+                            modifier = Modifier.size(56.dp).clip(MaterialTheme.shapes.small)
                         )
                     } else {
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).then(Modifier))
+                        Box(Modifier.size(56.dp).clip(MaterialTheme.shapes.small).then(Modifier))
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -341,7 +340,7 @@ fun TrashScreen(vm: GalleryViewModel, onBack: () -> Unit) {
         if (trash.isNotEmpty()) {
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
-                shape = RoundedCornerShape(32.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shadowElevation = 8.dp
             ) {

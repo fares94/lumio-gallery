@@ -55,9 +55,9 @@ private fun promptBiometrics(
                 failure(errString.toString())
             }
         })
-    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Private album").setAllowedAuthenticators(allowed)
+    val info = BiometricPrompt.PromptInfo.Builder().setTitle(activity.getString(R.string.menu_private_album)).setAllowedAuthenticators(allowed)
     if (cipher == null) prompt.authenticate(info.build())
-    else prompt.authenticate(info.setNegativeButtonText(stringResource(R.string.label_cancel)).build(), BiometricPrompt.CryptoObject(cipher))
+    else prompt.authenticate(info.setNegativeButtonText(activity.getString(R.string.label_cancel)).build(), BiometricPrompt.CryptoObject(cipher))
 }
 
 @Composable

@@ -1,10 +1,9 @@
 package com.lumio.gallery
 
-import android.content.ContentValues
 import android.graphics.Bitmap
-import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumio.gallery.data.MediaRepository
+import com.lumio.gallery.data.writeMedia
 import com.lumio.gallery.widget.WidgetConfig
 import com.lumio.gallery.widget.WidgetPhotos
 import org.junit.Assert.*
@@ -14,18 +13,15 @@ class WidgetPrivacyTest {
     @Test fun widgetRejectsPrivateOriginalsAndDeletedSelections() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resolver = context.contentResolver
-        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Lumio_Widget_${System.nanoTime()}.png")
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/LumioWidgetTest/")
-        }))
-        try {
-            val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
-            try {
-                checkNotNull(resolver.openOutputStream(uri)).use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            } finally {
-                bitmap.recycle()
+        val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        val uri = try {
+            writeMedia(context, "Lumio_Widget_${System.nanoTime()}.png", "image/png", "Pictures/LumioWidgetTest") {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
+        } finally {
+            bitmap.recycle()
+        }
+        try {
             val item = MediaRepository(context).load(false, photosOnly = true).single {
                 it.uri.lastPathSegment == uri.lastPathSegment
             }

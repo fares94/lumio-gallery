@@ -524,7 +524,7 @@ private fun CollageLayoutCard(template: CollageLayout, draft: CollageDraft, enab
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.width(108.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         color = if (selected) colors.primaryContainer else colors.surface,
         contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
         border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant)

@@ -423,7 +423,7 @@ fun SelectionBar(
         shadowElevation = 8.dp
     ) {
         Row(Modifier.widthIn(max = 440.dp).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (onCreate != null) ActionButton(Icons.Outlined.Add, stringResource(R.string.ui_add), enabled, Modifier.weight(1f), onCreate)
+            if (onCreate != null) ActionButton(Icons.Outlined.Add, stringResource(R.string.label_create), enabled, Modifier.weight(1f), onCreate)
             ActionButton(Icons.Outlined.Share, stringResource(R.string.ui_share), enabled, Modifier.weight(1f), onShare)
             ActionButton(Icons.Outlined.FavoriteBorder, stringResource(R.string.ui_favourite), enabled, Modifier.weight(1f), onFavorite)
             ActionButton(Icons.Outlined.Delete, stringResource(R.string.ui_delete), enabled, Modifier.weight(1f), onDelete)
