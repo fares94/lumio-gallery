@@ -101,10 +101,8 @@ class TargetedFixesTest {
             val origin = videos.getUnclippedBoundsInRoot()
             val end = compose.onNodeWithText("Favourites").getUnclippedBoundsInRoot()
             videos.performTouchInput {
-                down(center)
-                advanceEventTime(700)
-                moveBy(Offset(((end.left + end.right - origin.left - origin.right) / 2).toPx(), 0f))
-                up()
+                val distance = ((end.left + end.right - origin.left - origin.right) / 2).toPx()
+                swipe(center, center + Offset(distance, 0f))
             }
             assertEquals("videos", NavigationShortcuts.load(context).menu[1])
         } finally { previous.save(context) }

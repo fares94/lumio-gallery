@@ -14,7 +14,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.combinedClickable
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -156,9 +156,10 @@ internal fun MenuPopup(
                                         Modifier.fillMaxWidth()
                                             .graphicsLayer { translationX = dragOffset.x; translationY = dragOffset.y }
                                             .clip(MaterialTheme.shapes.small)
-                                            .pointerInput(destination) {
-                                                detectDragGesturesAfterLongPress(
-                                                    onDragStart = { editing = true; dragging = true; dragOffset = Offset.Zero },
+                                            .pointerInput(destination, editing) {
+                                                if (!editing) return@pointerInput
+                                                detectDragGestures(
+                                                    onDragStart = { dragging = true; dragOffset = Offset.Zero },
                                                     onDragCancel = { dragging = false; dragOffset = Offset.Zero },
                                                     onDragEnd = {
                                                         val point = bounds[destination]?.center?.plus(dragOffset)
@@ -173,7 +174,7 @@ internal fun MenuPopup(
                                                 }
                                             }
                                             .combinedClickable(
-                                                onLongClick = { editing = true },
+                                                onLongClick = if (editing) null else { { editing = true } },
                                                 onClick = {
                                                     if (editing) options = destination
                                                     else { onDismiss(); onDestination(destination) }
