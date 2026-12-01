@@ -88,7 +88,7 @@ class PhotoShapeTest {
             compose.onNodeWithText("Shape opacity 50%").assertExists()
             compose.onNodeWithText("Light blue").assertIsSelected()
             compose.onNodeWithContentDescription("More").performClick()
-            compose.onNodeWithText("Save a copy").performClick()
+            compose.onNodeWithText("Save as PNG").performClick()
             compose.waitUntil(6_000) { saved.get() }
             assertArrayEquals(original, resolver.openInputStream(uri)!!.use { it.readBytes() })
             val copy = readBitmap(context, checkNotNull(findCopy()))

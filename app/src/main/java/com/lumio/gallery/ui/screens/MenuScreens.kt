@@ -1,21 +1,13 @@
 package com.lumio.gallery.ui.screens
 
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
 import com.lumio.gallery.ui.shortcuts
+import com.lumio.gallery.ui.shortcutDrag
 import com.lumio.gallery.ui.ShortcutIcon
 import com.lumio.gallery.ui.NavigationShortcuts
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.combinedClickable
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -87,14 +79,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.lumio.gallery.R
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lumio.gallery.data.MediaItem
@@ -109,118 +95,48 @@ import com.lumio.gallery.ui.MediaGrid
 import com.lumio.gallery.ui.ScreenHeader
 import com.lumio.gallery.ui.scopeItems
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun MenuPopup(
     expanded: Boolean, onDismiss: () -> Unit, navigation: NavigationShortcuts,
-    onChange: (NavigationShortcuts) -> Unit, onDestination: (String) -> Unit
+    onChange: (NavigationShortcuts) -> Unit, drag: com.lumio.gallery.ui.ShortcutDrag = remember { com.lumio.gallery.ui.ShortcutDrag() },
+    onDestination: (String) -> Unit
 ) {
-    val width = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(1, 360).dp
     if (!expanded) return
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-    val position = remember(gap) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize
-            ): IntOffset = IntOffset(
-                (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
-                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-                (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0)
-            )
-        }
-    }
-    Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Surface(
-            modifier = Modifier.width(width),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 8.dp
-        ) {
-            var editing by remember { mutableStateOf(false) }
-            var options by remember { mutableStateOf<String?>(null) }
-            val bounds = remember { mutableMapOf<String, Rect>() }
-            val current by rememberUpdatedState(navigation)
-            Column(Modifier.padding(vertical = 6.dp).heightIn(max = (LocalConfiguration.current.screenHeightDp * .72f).dp)
-                .verticalScroll(rememberScrollState())) {
+    val width = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(1, 360).dp
+    Surface(Modifier.width(width), shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
+        Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .62f).dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
                 navigation.menu.chunked(4).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                         row.forEach { destination ->
                             key(destination) {
                                 val shortcut = shortcuts.getValue(destination)
-                                val label = stringResource(shortcut.label)
-                                var dragging by remember { mutableStateOf(false) }
-                                var dragOffset by remember { mutableStateOf(Offset.Zero) }
-                                Box(Modifier.weight(1f).zIndex(if (dragging) 1f else 0f)
-                                    .onGloballyPositioned { bounds[destination] = it.boundsInRoot() }) {
-                                    Column(
-                                        Modifier.fillMaxWidth()
-                                            .graphicsLayer { translationX = dragOffset.x; translationY = dragOffset.y }
-                                            .clip(MaterialTheme.shapes.small)
-                                            .pointerInput(destination, editing) {
-                                                if (!editing) return@pointerInput
-                                                detectDragGestures(
-                                                    onDragStart = { dragging = true; dragOffset = Offset.Zero },
-                                                    onDragCancel = { dragging = false; dragOffset = Offset.Zero },
-                                                    onDragEnd = {
-                                                        val point = bounds[destination]?.center?.plus(dragOffset)
-                                                        val target = bounds.entries.firstOrNull { point != null && it.value.contains(point) }?.key
-                                                        if (target != null) onChange(current.move(destination, target))
-                                                        dragging = false
-                                                        dragOffset = Offset.Zero
-                                                    }
-                                                ) { change, delta ->
-                                                    change.consume()
-                                                    dragOffset += delta
-                                                }
-                                            }
-                                            .combinedClickable(
-                                                onLongClick = if (editing) null else { { editing = true } },
-                                                onClick = {
-                                                    if (editing) options = destination
-                                                    else { onDismiss(); onDestination(destination) }
-                                                }
-                                            ).padding(horizontal = 2.dp, vertical = 8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Surface(Modifier.size(48.dp), shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                ShortcutIcon(shortcut, null, MaterialTheme.colorScheme.onSecondaryContainer)
-                                            }
-                                        }
-                                        Spacer(Modifier.height(5.dp))
-                                        Text(label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
-                                    }
-                                    DropdownMenu(expanded = options == destination, onDismissRequest = { options = null }) {
-                                        val index = navigation.menu.indexOf(destination)
-                                        for ((offset, title) in listOf(-1 to R.string.nav_move_earlier, 1 to R.string.nav_move_later)) {
-                                            val neighbor = navigation.menu.getOrNull(index + offset) ?: continue
-                                            DropdownMenuItem(text = { Text(stringResource(title)) }, onClick = {
-                                                onChange(navigation.move(destination, neighbor)); options = null
-                                            })
-                                        }
-                                        navigation.tabs.forEachIndexed { slot, tab ->
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.nav_swap, stringResource(shortcuts.getValue(tab).label))) },
-                                                onClick = { onChange(navigation.swap(destination, slot)); options = null }
-                                            )
+                                Column(
+                                    Modifier.weight(1f)
+                                        .shortcutDrag(destination, drag, navigation.tabs + navigation.menu, {},
+                                            { from, to -> onChange(navigation.drop(from, to)) })
+                                        .clip(MaterialTheme.shapes.small)
+                                        .background(if (drag.target == destination) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                        .clickable { onDismiss(); onDestination(destination) }
+                                        .padding(horizontal = 2.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Surface(Modifier.size(48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            ShortcutIcon(shortcut, null, MaterialTheme.colorScheme.onSecondaryContainer)
                                         }
                                     }
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(stringResource(shortcut.label), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                                 }
                             }
                         }
                         repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (editing) {
-                    Text(stringResource(R.string.nav_customize_hint), style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { onChange(NavigationShortcuts.defaults) }) { Text(stringResource(R.string.nav_reset)) }
-                        TextButton(onClick = { editing = false }) { Text(stringResource(R.string.label_done)) }
-                    }
-                }
             }
+            TextButton(onClick = { onChange(NavigationShortcuts.defaults) }) { Text(stringResource(R.string.nav_reset)) }
         }
     }
 }
@@ -274,24 +190,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                 modifier = Modifier.padding(16.dp))
             Text(stringResource(R.string.widget_interval_limit), style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp))
-            Column(Modifier.selectableGroup()) {
-                for (minutes in listOf(1, 5, 10, 15, 30, 60)) {
-                    val supported = minutes in com.lumio.gallery.widget.WidgetPhotos.supportedIntervals
-                    val label = when (minutes) {
-                        1 -> stringResource(R.string.widget_one_minute)
-                        60 -> stringResource(R.string.widget_one_hour)
-                        else -> stringResource(R.string.widget_minutes, minutes)
-                    }
-                    ListItem(
-                        headlineContent = { Text(label) },
-                        leadingContent = { RadioButton(widgetInterval == minutes, onClick = null, enabled = supported) },
-                        modifier = Modifier.selectable(widgetInterval == minutes, enabled = supported, role = Role.RadioButton) {
-                            com.lumio.gallery.widget.WidgetPhotos.setInterval(context, minutes)
-                            widgetInterval = minutes
-                        }
-                    )
-                }
-            }
+            Text(stringResource(R.string.widget_minutes, widgetInterval), modifier = Modifier.padding(horizontal = 16.dp))
+            androidx.compose.material3.Slider(
+                value = widgetInterval.toFloat(),
+                onValueChange = { widgetInterval = ((it + 2.5f).toInt() / 5) * 5 },
+                onValueChangeFinished = { com.lumio.gallery.widget.WidgetPhotos.setInterval(context, widgetInterval) },
+                valueRange = 15f..60f, steps = 8,
+                modifier = Modifier.padding(horizontal = 16.dp).testTag("widget-interval")
+            )
         }
     }
     if (showThemeColors) ThemeColorDialog(

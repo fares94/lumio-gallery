@@ -403,20 +403,21 @@ private fun blurLines(src: IntArray, out: IntArray, lines: Int, length: Int, lin
     }
 }
 
-internal suspend fun exportCollage(context: Context, draft: CollageDraft, format: ImageFormat, share: Boolean): Uri {
+internal suspend fun exportCollage(context: Context, draft: CollageDraft, format: ImageFormat, share: Boolean, pdf: Uri? = null): Uri {
     require(draft.photos.isNotEmpty())
-    val width = (4096 * minOf(1f, draft.ratio)).roundToInt()
-    val height = (4096 * minOf(1f, 1f / draft.ratio)).roundToInt()
+    val limit = if (pdf == null) 4096 else 2400
+    val width = (limit * minOf(1f, draft.ratio)).roundToInt()
+    val height = (limit * minOf(1f, 1f / draft.ratio)).roundToInt()
     val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val cancellation = coroutineContext
     try {
-        val background = loadCollageBackground(context, draft, 4096)
+        val background = loadCollageBackground(context, draft, limit)
         try {
             val canvas = Canvas(output)
             if (format.mime == "image/jpeg") canvas.drawColor(Color.WHITE)
             drawCollage(canvas, CollageGeometry(draft, width.toFloat(), height.toFloat()), background) { photo, tile, draw ->
                 cancellation.ensureActive()
-                val cap = (2 * maxOf(tile.width(), tile.height()) * photo.zoom).roundToInt().coerceIn(256, 4096)
+                val cap = (2 * maxOf(tile.width(), tile.height()) * photo.zoom).roundToInt().coerceIn(256, limit)
                 val bitmap = readBitmap(context, photo.uri, cap)
                 try { draw(bitmap) } finally { bitmap.recycle() }
             }
@@ -424,6 +425,7 @@ internal suspend fun exportCollage(context: Context, draft: CollageDraft, format
             background?.recycle()
         }
         cancellation.ensureActive()
+        if (pdf != null) { com.lumio.gallery.data.writePhotoPdf(context, pdf, 1) { _, _ -> output }; return pdf }
         val quality = if (format.mime == "image/jpeg") 97 else 100
         if (!share) return savePhotoCopy(context, output, format, quality, "Lumio_Collage_${System.currentTimeMillis()}")
         return com.lumio.gallery.data.ShareTools.image(context, output, format, quality, "Lumio_Collage_")

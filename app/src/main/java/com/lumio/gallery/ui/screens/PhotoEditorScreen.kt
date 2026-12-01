@@ -1,11 +1,8 @@
 package com.lumio.gallery.ui.screens
 
-import android.app.Activity
 import android.graphics.Bitmap
-import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -52,8 +49,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -75,14 +70,12 @@ import com.lumio.gallery.ui.theme.LumioDimensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) {
     val ctx = LocalContext.current
-    val haptics = LocalHapticFeedback.current
     val prefs = remember(ctx) { Prefs(ctx) }
     val scope = rememberCoroutineScope()
     var edit by remember { mutableStateOf(PhotoEdit()) }
@@ -137,10 +130,7 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
     }
     fun requestBack() { confirmDiscard(onBack) }
     BackHandler { requestBack() }
-    var saveDialog by remember { mutableStateOf(false) }
-    var format by remember { mutableStateOf(imageFormats.first()) }
-    var quality by remember { mutableFloatStateOf(95f) }
-    var name by remember { mutableStateOf(item.name.substringBeforeLast('.') + "_edited") }
+    val name = item.name.substringBeforeLast('.') + "_edited"
     var textColour by remember { mutableStateOf<String?>(null) }
     var inkColor by remember { mutableStateOf(Color(prefs.photoBrushColor)) }
     var inkWidth by remember { mutableFloatStateOf(prefs.photoBrushSize) }
@@ -196,36 +186,57 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
             withContext(Dispatchers.Default) { renderPhotoInk(bitmap.width, bitmap.height, strokes) }
         }
     }
-    fun save(copy: Boolean, chosen: ImageFormat, chosenQuality: Int, chosenName: String) {
+    fun save(format: ImageFormat) {
         if (busy) return
         finishSlider()
-        busy = true; message = "Saving…"
         val state = edit
+        busy = true
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val original = readBitmap(ctx, item.uri, maxSide = Int.MAX_VALUE)
+                    val original = readBitmap(ctx, item.uri, Int.MAX_VALUE)
                     try {
                         val rendered = renderPhoto(original, state)
-                        try {
-                            if (copy) savePhotoCopy(ctx,rendered,chosen,chosenQuality,chosenName)
-                            else {
-                                val tmp = File.createTempFile("lumio_edit_", ".tmp", ctx.cacheDir)
-                                val backup = File.createTempFile("lumio_original_", ".tmp", ctx.cacheDir)
-                                try {
-                                    ctx.contentResolver.openInputStream(item.uri)?.use { input -> backup.outputStream().use { input.copyTo(it) } } ?: error("Cannot read original")
-                                    tmp.outputStream().use { if (!rendered.compress(chosen.compress,chosenQuality,it)) error("Encode failed") }
-                                    try { ctx.contentResolver.openOutputStream(item.uri,"rwt")?.use { out -> tmp.inputStream().use { it.copyTo(out) } } ?: error("Cannot write original") }
-                                    catch (e: Exception) { ctx.contentResolver.openOutputStream(item.uri,"rwt")?.use { out -> backup.inputStream().use { it.copyTo(out) } }; throw e }
-                                } finally { tmp.delete(); backup.delete() }
-                            }
-                        } finally { rendered.recycle() }
+                        try { savePhotoCopy(ctx, rendered, format, 97, name) }
+                        finally { rendered.recycle() }
                     } finally { original.recycle() }
                 }
-                message = if (copy) "Copy saved in Pictures/Lumio" else "Saved"; savedState=state; onSaved()
+                message = "Copy saved in Pictures/Lumio"
+                savedState = state
+                onSaved()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = ctx.getString(R.string.export_failed)
             } catch (_: OutOfMemoryError) {
-                message = "Not enough memory to save this image at full resolution."
-            } catch (e: Exception) { message = "Save failed: ${e.message.orEmpty()}" } finally { busy = false }
+                message = ctx.getString(R.string.export_failed)
+            } finally { busy = false }
+        }
+    }
+    var pdfState by remember { mutableStateOf<PhotoEdit?>(null) }
+    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val state = pdfState
+        pdfState = null
+        if (uri != null && state != null) {
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        writePhotoPdf(ctx, uri, 1) { _, maxSide ->
+                            val original = readBitmap(ctx, item.uri, maxSide)
+                            try { renderPhoto(original, state) } finally { original.recycle() }
+                        }
+                    }
+                    savedState = state
+                    onSaved()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    message = ctx.getString(R.string.export_failed)
+                } catch (_: OutOfMemoryError) {
+                    message = ctx.getString(R.string.export_failed)
+                } finally { busy = false }
+            }
         }
     }
     val shareTitle = stringResource(R.string.photo_share)
@@ -236,13 +247,13 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
         busy = true
         scope.launch {
             try {
-                val format = imageFormats[1] // PNG also preserves transparent pixels.
+                val format = imageFormats.first()
                 val uri = withContext(Dispatchers.IO) {
                     val original = readBitmap(ctx, item.uri, maxSide = Int.MAX_VALUE)
                     try {
                         val output = renderPhoto(original, state)
                         try {
-                            ShareTools.image(ctx, output, format, 100, "Lumio_Edit_")
+                            ShareTools.image(ctx, output, format, 97, "Lumio_Edit_")
                         } finally {
                             if (output !== original) output.recycle()
                         }
@@ -262,19 +273,14 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
             }
         }
     }
-    val overwrite = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) imageFormats.firstOrNull { it.mime == item.mime }?.let { save(false,it,95,item.name) }
-        else message = "Original unchanged"
-    }
     EditorLayout { settingsHeight ->
         ScreenHeader(stringResource(R.string.photo_edit_title), onBack = { requestBack() }) {
             IconButton(enabled = !busy && source != null, onClick = ::share) {
                 Icon(painterResource(R.drawable.symbol_share), shareTitle)
             }
-            TextButton(enabled = !busy && source != null, onClick = {
-                if (imageFormats.none { it.mime == item.mime }) { message = "This format cannot be overwritten. Use Save as."; saveDialog = true }
-                else try { overwrite.launch(IntentSenderRequest.Builder(MediaStore.createWriteRequest(ctx.contentResolver,listOf(item.uri)).intentSender).build()) } catch (e: Exception) { message = "Cannot request write access" }
-            }) { Text(stringResource(R.string.photo_save)) }
+            TextButton(enabled = !busy && source != null, onClick = { save(imageFormats.first()) }) {
+                Text(stringResource(R.string.photo_save))
+            }
             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert,"More") }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.photo_revert)) }, enabled = !busy && edit != PhotoEdit(), onClick = {
@@ -282,8 +288,10 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
                         confirmDiscard { change(PhotoEdit()) }
                     })
                     DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; selectTool("Resize") })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.label_save_copy)) }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.label_save_as)) }, onClick = { menu = false; saveDialog = true })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_png)) }, enabled = !busy && source != null,
+                        onClick = { menu = false; save(imageFormats[1]) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_pdf)) }, enabled = !busy && source != null,
+                        onClick = { menu = false; finishSlider(); pdfState = edit; savePdf.launch("$name.pdf") })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.label_wallpaper)) }, enabled = source != null && !busy, onClick = {
                             menu = false
@@ -320,17 +328,16 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
                 val original = source ?: b
                 val ratio = if (edit.rotation % 180 == 0) original.width.toFloat() / original.height
                     else original.height.toFloat() / original.width
-                val fullWidth = minOf((maxWidth - textRail).coerceAtLeast(0.dp), maxHeight * ratio)
+                val fullWidth = minOf((maxWidth - textRail * 2).coerceAtLeast(0.dp), maxHeight * ratio)
                 val fullHeight = fullWidth / ratio
                 val w = fullWidth * if (showingCrop) 1f else (edit.right - edit.left)
                 val h = fullHeight * if (showingCrop) 1f else (edit.bottom - edit.top)
                 val cropX = if (showingCrop) 0.dp else fullWidth * ((edit.left + edit.right) / 2 - .5f)
                 val cropY = if (showingCrop) 0.dp else fullHeight * ((edit.top + edit.bottom) / 2 - .5f)
-                Box(Modifier.fillMaxSize().absolutePadding(left = textRail), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val gesture = if (acceptsZoom) Modifier.paintOrZoom(tab,
                         canPaint = tab == "Draw" || (tab == "Blur" && brushMode && brushStrength > 0),
                         smartInk = tab == "Draw" && !erasing,
-                        onShape = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                         current = { viewport }, onViewport = { viewport = it },
                         onDraft = { active = it }, onStroke = { inputStroke(it) }
                     ) else Modifier
@@ -666,7 +673,6 @@ fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) 
     discardAction?.let { action ->
         DiscardChangesDialog(onCancel = { discardAction = null }, onDiscard = { discardAction = null; action() })
     }
-    if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text(stringResource(R.string.label_save_as))},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text(stringResource(R.string.label_cancel))}})
 }
 
 internal enum class OverlayTool { TEXT, SHAPES }

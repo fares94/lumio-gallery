@@ -146,6 +146,7 @@ fun ViewerScreen(
     standalonePhoto: MediaItem? = null
 ) {
     val ctx = LocalContext.current
+    val inPip = (ctx as? com.lumio.gallery.MainActivity)?.inPip == true
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val searchResults by vm.searchResults.collectAsState()
@@ -344,7 +345,7 @@ fun ViewerScreen(
     ) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !zoomed && !panelVisible,
+            userScrollEnabled = !inPip && !zoomed && !panelVisible,
             key = { list[it].id },
             modifier = Modifier.fillMaxSize()
         ) { page ->
@@ -354,7 +355,7 @@ fun ViewerScreen(
             if (item.isVideo) {
                 VideoPage(
                     item, active = pagerState.settledPage == page,
-                    controlsVisible = !panelVisible && chromeVisible, keepScreenOn = keepScreenOn,
+                    controlsVisible = !inPip && !panelVisible && chromeVisible, keepScreenOn = keepScreenOn,
                     allowZoom = !showInfo, onTap = onTap, onZoomed = onZoomed, thumbnail = thumbnail(item)
                 )
             } else {
@@ -362,7 +363,7 @@ fun ViewerScreen(
             }
         }
 
-        if (!panelVisible && chromeVisible && current?.isVideo == true) {
+        if (!inPip && !panelVisible && chromeVisible && current?.isVideo == true) {
             level?.let { (action, value) ->
                 val volume = action == ViewerSwipe.VOLUME
                 Surface(
@@ -380,7 +381,7 @@ fun ViewerScreen(
             }
         }
 
-        if (!panelVisible && chromeVisible) {
+        if (!inPip && !panelVisible && chromeVisible) {
         IconButton(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp)
@@ -399,9 +400,12 @@ fun ViewerScreen(
                     val openLabel = stringResource(R.string.menu_open_video)
                     val renameLabel = stringResource(R.string.menu_rename)
                     val wallpaperLabel = stringResource(R.string.menu_wallpaper)
+                    val copyLabel = stringResource(R.string.copy_image)
+                    val privateShareLabel = stringResource(R.string.private_sharing)
                     val options = buildList<Pair<String, () -> Unit>> {
                         add(gifLabel to { gifDialog = true })
                         add(detailsLabel to { setInfo(true) })
+                        add(privateShareLabel to { shareItems(ctx, listOf(current)) })
                         if (current.isVideo) {
                             add(keepLabel to { keepScreenOn = !keepScreenOn })
                             add(openLabel to {
@@ -412,6 +416,23 @@ fun ViewerScreen(
                                 }
                             })
                         } else {
+                            add(copyLabel to {
+                                coroutine.launch {
+                                    try {
+                                        val uri = withContext(Dispatchers.IO) {
+                                            com.lumio.gallery.data.ShareTools.clipboardImage(ctx, current)
+                                        }
+                                        val clipboard = checkNotNull(ctx.getSystemService(android.content.ClipboardManager::class.java))
+                                        clipboard.setPrimaryClip(android.content.ClipData.newUri(ctx.contentResolver, copyLabel, uri))
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        Toast.makeText(ctx, R.string.export_failed, Toast.LENGTH_SHORT).show()
+                                    } catch (_: OutOfMemoryError) {
+                                        Toast.makeText(ctx, R.string.export_failed, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            })
                             add(wallpaperLabel to {
                                 coroutine.launch {
                                     try {
@@ -473,7 +494,7 @@ fun ViewerScreen(
     }
 
     }
-    if (panelVisible && current != null) {
+    if (!inPip && panelVisible && current != null) {
         val m=current
         val details by androidx.compose.runtime.produceState(emptyList<String>(),m.uri) { value=withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(android.provider.MediaStore.setRequireOriginal(m.uri))?.use { stream -> val ex=androidx.exifinterface.media.ExifInterface(stream); listOfNotNull(ex.getAttribute("Model"),ex.getAttribute("LensModel"),ex.getAttribute("FocalLength")?.let{"Focal length: $it"},ex.getAttribute("PhotographicSensitivity")?.let{"ISO $it"},ex.getAttribute("FNumber")?.let{"F/$it"},ex.getAttribute("ExposureTime")?.let{"Exposure: $it s"},ex.latLong?.let{"GPS: ${it[0]}, ${it[1]}"}) }.orEmpty() }.getOrDefault(emptyList()) } }
         Column(
@@ -684,7 +705,7 @@ private fun VideoPage(
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        exo.pause()
+        if ((ctx as? android.app.Activity)?.isInPictureInPictureMode != true) exo.pause()
     }
     DisposableEffect(active,exo){val callback:()->Unit={exo.volume=1f;muted=false};if(active)VideoPlaybackKeys.unmute=callback;onDispose{if(VideoPlaybackKeys.unmute===callback)VideoPlaybackKeys.unmute=null}}
     LaunchedEffect(exo, active, playing) {
@@ -708,6 +729,19 @@ private fun VideoPage(
             IconButton(onClick={muted=!muted;exo.volume=if(muted)0f else 1f}){Icon(if(muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,stringResource(R.string.label_mute),tint=Color.White)}
             IconButton(onClick = { rotation = (rotation + 90) % 360 }) {
                 Icon(painterResource(R.drawable.symbol_rotate), stringResource(R.string.video_rotate_display), tint = Color.White)
+            }
+            val activity = ctx as? android.app.Activity
+            if (active && activity != null && ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+                IconButton(onClick = {
+                    val size = exo.videoSize
+                    val w = if (rotation % 180 == 0) size.width else size.height
+                    val h = if (rotation % 180 == 0) size.height else size.width
+                    val ratio = if (w > 0 && h > 0 && w.toDouble() / h in 0.42..2.38) android.util.Rational(w, h)
+                        else android.util.Rational(16, 9)
+                    if (!runCatching {
+                        activity.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build())
+                    }.getOrDefault(false)) Toast.makeText(ctx, R.string.pip_unavailable, Toast.LENGTH_SHORT).show()
+                }) { Icon(painterResource(R.drawable.symbol_pip), stringResource(R.string.pip), tint = Color.White) }
             }
             IconButton(onClick={loop=!loop;exo.repeatMode=if(loop)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF}){Icon(Icons.Outlined.Repeat,stringResource(R.string.label_loop),tint=if(loop)Color.White else Color.Gray)}
             IconButton(onClick={val at=exo.currentPosition;scope.launch{try{withContext(Dispatchers.IO){val r=MediaMetadataRetriever();try{r.setDataSource(ctx,item.uri);val b=r.getFrameAtTime(at*1000,MediaMetadataRetriever.OPTION_CLOSEST)?:error("No frame");try{com.lumio.gallery.data.savePhotoCopy(ctx,b,com.lumio.gallery.data.imageFormats.first(),95,"Video_"+System.currentTimeMillis())}finally{b.recycle()}}finally{r.release()}};Toast.makeText(ctx,"Screenshot saved",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(ctx,"Could not capture frame",Toast.LENGTH_SHORT).show()}}}){Icon(Icons.Outlined.CameraAlt,stringResource(R.string.label_screenshot),tint=Color.White)}

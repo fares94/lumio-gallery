@@ -202,7 +202,7 @@
     <string name="label_wallpaper">تعيين كخلفية</string>
     <string name="discard_message">راح تفقد التعديلات اللي ما حفظتها.</string>
     <string name="widget_settings">أدوات الشاشة الرئيسية</string>
-    <string name="widget_interval_limit">مدة عرض الشرائح. يجدول Android التحديثات من ١٥ دقيقة وقد يتأخر التحديث.</string>
+    <string name="widget_interval_limit">التحديث الفعلي للصورة يعتمد على جدولة أندرويد وقد يتأخر قليلاً.</string>
     <string name="widget_one_minute">دقيقة واحدة</string>
     <string name="widget_minutes">%1$d دقيقة</string>
     <string name="widget_one_hour">ساعة واحدة</string>
@@ -211,4 +211,20 @@
     <string name="nav_swap">تبديل مع %1$s</string>
     <string name="nav_customize_hint">اسحب لتغيير الترتيب، أو اضغط على الاختصار لنقله أو تبديله.</string>
     <string name="nav_reset">استعادة الترتيب الأصلي</string>
+    <string name="save_png">حفظ كـ PNG</string>
+    <string name="save_pdf">حفظ كـ PDF</string>
+    <string name="create_pdf">إنشاء PDF</string>
+    <string name="export_failed">تعذّر إكمال العملية</string>
+    <string name="pdf_limit">اختر حتى ٢٠٠ صورة لكل PDF.</string>
+    <string name="find_duplicates">البحث عن المكررات</string>
+    <string name="scan_duplicates">فحص الملفات</string>
+    <string name="no_duplicates">ما لقينا ملفات متطابقة</string>
+    <string name="duplicate_group">مجموعة مكررة %1$d</string>
+    <string name="on_this_day">في مثل هذا اليوم</string>
+    <string name="no_memories">ما في صور من هاليوم في السنوات الماضية</string>
+    <string name="nav_drop_at">نقل إلى %1$s</string>
+    <string name="copy_image">نسخ إلى الحافظة</string>
+    <string name="private_sharing">مشاركة خاصة</string>
+    <string name="pip">صورة داخل صورة</string>
+    <string name="pip_unavailable">صورة داخل صورة غير متاحة</string>
 </resources>

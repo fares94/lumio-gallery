@@ -89,7 +89,9 @@ private val LumioShapes = Shapes(
 fun LumioTheme(content: @Composable () -> Unit) {
     val dark = useDarkColors(Appearance.mode, isSystemInDarkTheme())
     val scheme = colorSchemeFor(Appearance.color, dark)
-    MaterialTheme(colorScheme = scheme, shapes = LumioShapes, typography = LumioTypography, content = content)
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalHapticFeedback provides SilentHaptics) {
+        MaterialTheme(colorScheme = scheme, shapes = LumioShapes, typography = LumioTypography, content = content)
+    }
 }
 
 @Composable
@@ -102,4 +104,9 @@ internal fun colorSchemeFor(theme: ThemeColor, dark: Boolean): androidx.compose.
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
     return remember(context, configuration, resumed, dark) { resolveColorScheme(context, theme, dark) }
+}
+
+
+private object SilentHaptics : androidx.compose.ui.hapticfeedback.HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: androidx.compose.ui.hapticfeedback.HapticFeedbackType) = Unit
 }

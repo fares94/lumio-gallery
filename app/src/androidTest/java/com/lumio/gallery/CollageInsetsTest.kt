@@ -122,7 +122,7 @@ class CollageInsetsTest {
                 assertEquals(colors[0], shiftedCellColor())
                 val beforeSnap = ticks.get()
                 drag(vertical, .70f, .51f)
-                assertEquals(beforeSnap + 1, ticks.get())
+                assertEquals(beforeSnap, ticks.get())
                 assertEquals(default, shiftedCellColor())
                 drag(vertical, .50f, .70f)
                 assertEquals(colors[0], shiftedCellColor())

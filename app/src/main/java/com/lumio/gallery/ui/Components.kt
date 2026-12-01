@@ -172,6 +172,9 @@ fun shareItems(ctx: Context, list: List<MediaItem>) {
         }
         if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris[0])
         else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        clipData = android.content.ClipData.newRawUri(null, uris[0]).apply {
+            uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) }
+        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     ctx.startActivity(Intent.createChooser(intent, null))
@@ -293,6 +296,7 @@ fun MediaGrid(
     onScrollDirection: (Boolean) -> Unit = {},
     cover: MediaItem? = null,
     groupByDate: Boolean = true,
+    yearHeadings: Boolean = false,
     onDragSelect: ((Set<Long>) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     badge: (MediaItem) -> String? = { null },
@@ -335,7 +339,7 @@ fun MediaGrid(
         groups.forEach { (day, list) ->
             if(groupByDate) item(key = "h_$day", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    dayLabel(day),
+                    if (yearHeadings) day.year.toString() else dayLabel(day),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
@@ -435,7 +439,11 @@ fun SelectionBar(
 /* ---------- floating bottom navigation ---------- */
 
 @Composable
-fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit, tabs: List<String> = NavigationShortcuts.defaults.tabs) {
+internal fun BottomNav(
+    current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit, tabs: List<String> = NavigationShortcuts.defaults.tabs,
+    drag: ShortcutDrag? = null, targets: List<String> = tabs, onDragStart: () -> Unit = {},
+    onDrop: (String, String) -> Unit = { _, _ -> }
+) {
     val colors = MaterialTheme.colorScheme
     val monochrome = Appearance.color == ThemeColor.BLACK
     Surface(
@@ -449,13 +457,13 @@ fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit, 
             (tabs + "menu").forEach { route ->
                 val shortcut = if (route == "menu") Shortcut(R.string.ui_menu, R.drawable.symbol_menu)
                     else shortcuts.getValue(route)
-                val sel = current == route
+                val sel = current == route || drag?.target == route
                 val bg by animateColorAsState(
                     if (!sel) Color.Transparent else if (monochrome) colors.secondary else colors.secondaryContainer,
                     label = "tabBg"
                 )
                 Column(
-                    modifier = Modifier.weight(1f).testTag("bottom-nav-${route}").clip(MaterialTheme.shapes.large).background(bg)
+                    modifier = Modifier.weight(1f).testTag("bottom-nav-${route}").then(if (route == "menu") Modifier else Modifier.shortcutDrag(route, drag, targets, onDragStart, onDrop)).clip(MaterialTheme.shapes.large).background(bg)
                         .clickable { if (route == "menu") onMenu() else onSelect(route) }.padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {

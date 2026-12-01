@@ -82,10 +82,11 @@ class PhotoEditorToolsTest {
                 down(sample(0))
                 for (i in 1..37) moveTo(0, sample(i))
             }
-            compose.waitUntil(3_000) { ticks.get() == 1 }
+            android.os.SystemClock.sleep(700)
+            assertEquals(0, ticks.get())
             preview.performTouchInput { up() }
             compose.onNodeWithContentDescription("More").performClick()
-            compose.onNodeWithText("Save a copy").performClick()
+            compose.onNodeWithText("Save as PNG").performClick()
             compose.waitUntil(6_000) { saved.get() }
             val bitmap = readBitmap(context, checkNotNull(savedCopy()))
             try {
@@ -137,7 +138,8 @@ class PhotoEditorToolsTest {
                 moveTo(0, center + Offset(0f, height * .04f))
                 moveTo(0, center + Offset(width * .33f, 0f))
             }
-            compose.waitUntil(3_000) { ticks.get() == 1 }
+            android.os.SystemClock.sleep(700)
+            assertEquals(0, ticks.get())
             preview.performTouchInput { up() }
             fun centerColor(): Int {
                 val image = preview.captureToImage().toPixelMap()

@@ -44,6 +44,14 @@ import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.theme.LumioTheme
 
 class MainActivity : FragmentActivity() {
+    internal var inPip by mutableStateOf(false)
+        private set
+
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPictureMode, newConfig)
+        inPip = inPictureInPictureMode
+    }
+
     private var widgetRequest by mutableStateOf<Intent?>(null)
 
     override fun onNewIntent(intent: Intent) {
@@ -61,6 +69,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        window.decorView.isHapticFeedbackEnabled = false
         com.lumio.gallery.ui.theme.Appearance.load(this)
         if (WidgetPhotos.requestedPhoto(intent) != null) widgetRequest = intent
         setContent {

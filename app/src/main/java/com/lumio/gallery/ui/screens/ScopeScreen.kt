@@ -88,6 +88,7 @@ fun ScopeScreen(
     var adding by remember { mutableStateOf(false) }
     var addIds by remember { mutableStateOf(setOf<Long>()) }
     var creating by remember { mutableStateOf(false) }
+    var pdfPhotos by remember { mutableStateOf<List<MediaItem>?>(null) }
     var more by remember { mutableStateOf(false) }
     var exportKind by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -258,7 +259,14 @@ fun ScopeScreen(
         val selection=chosen;val kind=exportKind;busy=true;exportKind="";message="Creating $kind…"
         coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
     }) { Text(stringResource(R.string.label_create)) } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text(stringResource(R.string.label_cancel)) } })
+    pdfPhotos?.let { CreatePhotoPdf(it) { pdfPhotos = null } }
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
+        if (chosen.size > 1 && chosen.none { it.isVideo }) {
+            if (chosen.isNotEmpty()) ListItem(headlineContent = { Text(stringResource(R.string.private_sharing)) },
+            modifier = Modifier.clickable { more = false; shareItems(ctx, chosen) })
+        ListItem(headlineContent = { Text(stringResource(R.string.create_pdf)) },
+                modifier = Modifier.clickable { more = false; pdfPhotos = chosen.toList() })
+        }
         ListItem(headlineContent={Text(stringResource(R.string.label_add_to_album))},modifier=Modifier.clickable{more=false;targetAlbum=true})
         ListItem(headlineContent={Text("Add to favourites")},modifier=Modifier.clickable{more=false;vm.toggleFav(selected);exitSelection()})
         ListItem(headlineContent={Text("Copy to folder")},modifier=Modifier.clickable{more=false;transferMode="Copy"})

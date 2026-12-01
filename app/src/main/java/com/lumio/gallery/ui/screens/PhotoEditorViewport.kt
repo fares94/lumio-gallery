@@ -67,7 +67,7 @@ internal data class PhotoViewport(val scale: Float = 1f, val offset: Offset = Of
 
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun Modifier.paintOrZoom(
-    tool: String, canPaint: Boolean, smartInk: Boolean, onShape: () -> Unit,
+    tool: String, canPaint: Boolean, smartInk: Boolean,
     current: () -> PhotoViewport,
     onViewport: (PhotoViewport) -> Unit, onDraft: (List<Pair<Float, Float>>) -> Unit,
     onStroke: (List<Pair<Float, Float>>) -> Unit
@@ -112,7 +112,6 @@ internal fun Modifier.paintOrZoom(
                     if (fit != null) {
                         correction = fit.points.map { (it.x / size.width).toFloat() to (it.y / size.height).toFloat() }
                         onDraft(checkNotNull(correction))
-                        onShape()
                     }
                     continue
                 }

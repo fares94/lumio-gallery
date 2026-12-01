@@ -36,7 +36,7 @@ class ViewportAndHeaderTest {
         val saved = mutableListOf<List<Pair<Float, Float>>>()
         compose.setContent {
             Box(
-                Modifier.fillMaxSize().testTag("editor").paintOrZoom("Draw", true, true, {},
+                Modifier.fillMaxSize().testTag("editor").paintOrZoom("Draw", true, true,
                     { viewport.value }, { viewport.value = it }, {}, { saved.add(it) })
             )
         }
@@ -67,11 +67,10 @@ class ViewportAndHeaderTest {
     }
 
     @Test fun drawHoldRestartsAfterMovementAndQuickReleaseStaysFreehand() {
-        val corrected = java.util.concurrent.atomic.AtomicInteger()
         val strokes = mutableListOf<List<Pair<Float, Float>>>()
         compose.setContent {
             Box(Modifier.fillMaxSize().testTag("ink").paintOrZoom(
-                "Draw", true, true, { corrected.incrementAndGet() }, { PhotoViewport() },
+                "Draw", true, true, { PhotoViewport() },
                 {}, {}, { strokes.add(it) }
             ))
         }
@@ -84,13 +83,12 @@ class ViewportAndHeaderTest {
         }
         startStroke()
         ink.performTouchInput { moveTo(0, center + Offset(width * .35f, 0f)); up() }
-        compose.runOnIdle { assertEquals(3, strokes.single().size); assertEquals(0, corrected.get()) }
+        compose.runOnIdle { assertEquals(3, strokes.single().size) }
         startStroke()
         android.os.SystemClock.sleep(260)
         ink.performTouchInput { moveTo(0, center + Offset(width * .35f, 0f)) }
         android.os.SystemClock.sleep(270)
-        assertEquals(0, corrected.get())
-        compose.waitUntil(3_000) { corrected.get() == 1 }
+        android.os.SystemClock.sleep(400)
         ink.performTouchInput { up() }
         compose.runOnIdle {
             assertEquals(2, strokes.size)

@@ -41,7 +41,7 @@ internal data class WidgetConfig(val source: String, val selected: Set<String>, 
 
 internal object WidgetPhotos {
     private const val OPEN_PHOTO = "com.lumio.gallery.OPEN_WIDGET_PHOTO"
-    val supportedIntervals = listOf(15, 30, 60)
+    val supportedIntervals = (15..60 step 5).toList()
 
     fun interval(context: Context): Int = store(context).getInt("slideshow_minutes", 15)
         .takeIf { it in supportedIntervals } ?: 15

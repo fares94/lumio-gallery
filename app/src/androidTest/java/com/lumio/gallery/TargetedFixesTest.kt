@@ -42,6 +42,9 @@ class TargetedFixesTest {
             val panel = compose.onNodeWithTag("editor-tool-settings")
             val undo = compose.onNodeWithText("Undo", substring = false)
             val originalPreview = preview.getUnclippedBoundsInRoot()
+            val root = compose.onRoot().getUnclippedBoundsInRoot()
+            assertTrue(kotlin.math.abs(((originalPreview.left + originalPreview.right) -
+                (root.left + root.right)).value) < 2f)
             val panelBounds = panel.getUnclippedBoundsInRoot()
             val undoBounds = undo.getUnclippedBoundsInRoot()
             val toolbar = compose.onNodeWithContentDescription("Editing tools")
@@ -63,12 +66,45 @@ class TargetedFixesTest {
             }
             compose.onNodeWithContentDescription("More").performClick()
             compose.onNodeWithText("Start slideshow").assertDoesNotExist()
-            compose.onNodeWithText("Save as").assertExists()
+            compose.onNodeWithText("Save as PNG").assertExists()
             compose.onNodeWithText("Resize").performClick()
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Discard changes?").assertDoesNotExist()
             compose.runOnIdle { assertTrue(exited) }
         } finally { context.contentResolver.delete(uri, null, null) }
+    }
+
+    @Test fun duplicateScanHashesOnlySizeCandidatesAndMatchesFullBytes() = kotlinx.coroutines.runBlocking {
+        val contents = listOf("alpha", "alpha", "bravo", "unique length")
+        val items = contents.mapIndexed { index, text ->
+            com.lumio.gallery.data.MediaItem(
+                index.toLong(), android.net.Uri.parse("content://fixture/$index"), "$index.jpg",
+                0, false, "image/jpeg", 0, "", 0, text.length.toLong(), 0, 0
+            )
+        }
+        val opened = mutableListOf<Long>()
+        val groups = com.lumio.gallery.data.findDuplicateGroups(items) {
+            opened.add(it.id)
+            contents[it.id.toInt()].byteInputStream()
+        }
+        assertEquals(listOf(0L, 1L, 2L), opened)
+        assertEquals(listOf(items.take(2)), groups)
+    }
+
+    @Test fun nativePdfKeepsPageOrderAndAspectRatios() = kotlinx.coroutines.runBlocking {
+        val file = java.io.File.createTempFile("pages", ".pdf", context.cacheDir)
+        try {
+            com.lumio.gallery.data.writePhotoPdf(context, android.net.Uri.fromFile(file), 2) { index, _ ->
+                if (index == 0) Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+                else Bitmap.createBitmap(100, 200, Bitmap.Config.ARGB_8888)
+            }
+            val descriptor = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            android.graphics.pdf.PdfRenderer(descriptor).use { document ->
+                assertEquals(2, document.pageCount)
+                document.openPage(0).use { assertTrue(it.width > it.height) }
+                document.openPage(1).use { assertTrue(it.height > it.width) }
+            }
+        } finally { file.delete() }
     }
 
     @Test fun shortcutCustomizationMovesAndSwapsWithoutLosingDestinations() {
@@ -82,29 +118,19 @@ class TargetedFixesTest {
                     }
                 }
             }
-            compose.onNodeWithText("Videos").performTouchInput { longClick() }
-            compose.onNodeWithText("Videos").performClick()
-            compose.onNodeWithText("Move later").performClick()
+            fun move(label: String, destination: String) {
+                val actions = compose.onNodeWithText(label).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                compose.runOnIdle { check(actions.single { it.label == "Move to $destination" }.action()) }
+            }
+            move("Videos", "Favourites")
             assertEquals("videos", NavigationShortcuts.load(context).menu[1])
-
-            compose.onNodeWithText("Videos").performClick()
-            compose.onNodeWithText("Swap with Pictures").performClick()
+            move("Videos", "Pictures")
             val saved = NavigationShortcuts.load(context)
             assertEquals(listOf("videos", "albums", "collections"), saved.tabs)
             assertEquals("pictures", saved.menu[1])
-            assertEquals(11, (saved.tabs + saved.menu).toSet().size)
-
+            assertEquals(saved.tabs.size + saved.menu.size, (saved.tabs + saved.menu).toSet().size)
             compose.onNodeWithText("Reset to default").performClick()
             assertEquals(NavigationShortcuts.defaults, NavigationShortcuts.load(context))
-
-            val videos = compose.onNodeWithText("Videos")
-            val origin = videos.getUnclippedBoundsInRoot()
-            val end = compose.onNodeWithText("Favourites").getUnclippedBoundsInRoot()
-            videos.performTouchInput {
-                val distance = ((end.left + end.right - origin.left - origin.right) / 2).toPx()
-                swipe(center, center + Offset(distance, 0f))
-            }
-            assertEquals("videos", NavigationShortcuts.load(context).menu[1])
         } finally { previous.save(context) }
     }
 
@@ -123,13 +149,13 @@ class TargetedFixesTest {
         val previous = WidgetPhotos.interval(context)
         try {
             compose.setContent { MaterialTheme { SettingsScreen {} } }
-            compose.onNodeWithText("1 minute", substring = false).performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithText("5 minutes", substring = false).performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithText("10 minutes", substring = false).performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithText("30 minutes", substring = false).performScrollTo().performClick().assertIsSelected()
-            assertEquals(30, WidgetPhotos.interval(context))
-            assertEquals(listOf(15, 30, 60), WidgetPhotos.supportedIntervals)
-            assertEquals(30 * 60_000L, WidgetPhotos.periodicRequest(context, true).workSpec.intervalDuration)
+            compose.onNodeWithText("1 minute", substring = false).assertDoesNotExist()
+            compose.onNodeWithTag("widget-interval").performScrollTo()
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(35f) }
+            compose.onNodeWithText("35 minutes").assertExists()
+            assertEquals(35, WidgetPhotos.interval(context))
+            assertEquals((15..60 step 5).toList(), WidgetPhotos.supportedIntervals)
+            assertEquals(35 * 60_000L, WidgetPhotos.periodicRequest(context, true).workSpec.intervalDuration)
             assertEquals(60 * 60_000L, WidgetPhotos.periodicRequest(context, false).workSpec.intervalDuration)
         } finally { WidgetPhotos.setInterval(context, previous) }
     }

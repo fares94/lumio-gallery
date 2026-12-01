@@ -21,6 +21,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -90,8 +91,9 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
     var navigation by remember(context) { mutableStateOf(NavigationShortcuts.load(context)) }
     val scopeArgument = entry?.arguments?.getString("scope")
     val destination = if (route == "grid/{scope}" && scopeArgument in SHORTCUT_SCOPES) scopeArgument else route
+    var menuOpen by remember { mutableStateOf(false) }
     val showNav = (destination in GALLERY_TABS || destination in navigation.tabs) && !navHidden && !overlay
-    LaunchedEffect(destination) { navHidden = false; tabSelecting = false }
+    LaunchedEffect(destination) { navHidden = false; tabSelecting = false; menuOpen = false }
     fun openShortcut(shortcut: String, asTab: Boolean) {
         val target = if (shortcut in SHORTCUT_SCOPES) "grid/$shortcut" else shortcut
         nav.navigate(target) {
@@ -189,25 +191,40 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
                                 { openViewer("displayed:people", it) })
                         }
                     }
+                    composable("find-duplicates") {
+                        com.lumio.gallery.ui.screens.DuplicateScreen(vm) { nav.popBackStack() }
+                    }
+                    composable("memories") { e ->
+                        CompositionLocalProvider(LocalViewerGrid provides e.id) {
+                            com.lumio.gallery.ui.screens.OnThisDay(vm, { nav.popBackStack() }) { openViewer("displayed:memories", it) }
+                        }
+                    }
                     composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
                     composable("trash") { TrashScreen(vm) { nav.popBackStack() } }
                     composable("private") { com.lumio.gallery.ui.screens.PrivateAlbumScreen({ nav.popBackStack() }, { vm.refresh() }) }
                 }
 
+                if (menuOpen && showNav) {
+                    Box(Modifier.matchParentSize().clickable(onClick = { menuOpen = false }).clearAndSetSemantics {})
+                }
                 AnimatedVisibility(
                     visible = showNav,
                     modifier = Modifier.align(Alignment.BottomCenter),
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
                 ) {
-                    Box {
-                        var menuOpen by remember { mutableStateOf(false) }
+                    val drag = remember { ShortcutDrag() }
+                    BackHandler(menuOpen) { menuOpen = false }
+                    androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val active = if (menuOpen && Appearance.color == ThemeColor.BLACK) "menu" else destination
-                        BottomNav(active, onSelect = { openShortcut(it, asTab = true) }, onMenu = { menuOpen = true }, tabs = navigation.tabs)
-                        MenuPopup(menuOpen, { menuOpen = false }, navigation, { updated ->
-                            navigation = updated
-                            updated.save(context)
-                        }) { openShortcut(it, asTab = false) }
+                        val update: (NavigationShortcuts) -> Unit = { updated -> navigation = updated; updated.save(context) }
+                        MenuPopup(menuOpen, { menuOpen = false }, navigation, update, drag) {
+                            openShortcut(it, asTab = false)
+                        }
+                        BottomNav(active, onSelect = { menuOpen = false; openShortcut(it, asTab = true) },
+                            onMenu = { menuOpen = !menuOpen }, tabs = navigation.tabs, drag = drag,
+                            targets = navigation.tabs + navigation.menu, onDragStart = { menuOpen = true },
+                            onDrop = { from, to -> update(navigation.drop(from, to)) })
                     }
                 }
                 visibleViewer?.let { session ->
@@ -232,7 +249,7 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
             }
         }
     }
-    BackHandler(route in GALLERY_TABS && !tabSelecting && !overlay) {
+    BackHandler(route in GALLERY_TABS && !tabSelecting && !overlay && !menuOpen) {
         val now = SystemClock.elapsedRealtime()
         val previous = lastBack
         exitToast?.cancel()

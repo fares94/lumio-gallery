@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.BorderAll
@@ -42,11 +43,9 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -94,7 +93,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
     var crop by remember { mutableStateOf(false) }
     var swapping by remember { mutableStateOf(false) }
     var colorTarget by remember { mutableStateOf<CollagePanel?>(null) }
-    var export by remember { mutableStateOf<Boolean?>(null) }
+    var exportMenu by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var savedDraft by remember { mutableStateOf(draft) }
     var confirmExit by remember { mutableStateOf(false) }
@@ -142,7 +141,6 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
     }
     val accent = MaterialTheme.colorScheme.primary.toArgb()
     val currentDraft by rememberUpdatedState(draft)
-    val haptics = LocalHapticFeedback.current
     fun updateRatio(value: CollageRatio, horizontal: Boolean) {
         ratio = value
         landscape = horizontal
@@ -169,6 +167,32 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
     val doSelect by rememberUpdatedState<(Int) -> Unit>(::selectPhoto)
     val canExport = !busy && draft.photos.isNotEmpty() && photoUris.all { previewPhotos[it] != null } &&
         (backgroundSource == null || background != null)
+    fun export(format: com.lumio.gallery.data.ImageFormat, share: Boolean = false, pdf: Uri? = null, snapshot: CollageDraft = draft) {
+        if (busy) return
+        busy = true
+        coroutine.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) { exportCollage(context, snapshot, format, share, pdf) }
+                if (share) com.lumio.gallery.data.ShareTools.send(context, uri, format.mime, "Share collage")
+                else {
+                    savedDraft = snapshot
+                    onSaved()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.export_failed, Toast.LENGTH_SHORT).show()
+            } catch (_: OutOfMemoryError) {
+                Toast.makeText(context, R.string.export_failed, Toast.LENGTH_SHORT).show()
+            } finally { busy = false }
+        }
+    }
+    var pdfDraft by remember { mutableStateOf<CollageDraft?>(null) }
+    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val snapshot = pdfDraft
+        pdfDraft = null
+        if (uri != null && snapshot != null) export(imageFormats[1], pdf = uri, snapshot = snapshot)
+    }
     Surface(Modifier.fillMaxSize().pointerInput(Unit) {
         // The full-screen editor owns touches in empty areas when launched over a gallery screen.
         awaitPointerEventScope { while (true) awaitPointerEvent() }
@@ -186,8 +210,20 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                         IconButton(onClick = { add.launch(imageRequest) }, enabled = !busy && draft.photos.size < MaxCollagePhotos) {
                             Icon(Icons.Outlined.AddPhotoAlternate, "Add photos")
                         }
-                        IconButton(onClick = { export = true }, enabled = canExport) { Icon(Icons.Outlined.Share, "Share") }
-                        IconButton(onClick = { export = false }, enabled = canExport) { Icon(Icons.Outlined.Save, "Save") }
+                        IconButton(onClick = { export(imageFormats.first(), share = true) }, enabled = canExport) { Icon(Icons.Outlined.Share, "Share") }
+                        IconButton(onClick = { export(imageFormats.first()) }, enabled = canExport) { Icon(Icons.Outlined.Save, "Save") }
+                        Box {
+                            IconButton(onClick = { exportMenu = true }, enabled = canExport) {
+                                Icon(Icons.Outlined.MoreVert, stringResource(R.string.ui_more))
+                            }
+                            DropdownMenu(exportMenu, { exportMenu = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.save_png)) },
+                                    onClick = { exportMenu = false; export(imageFormats[1]) })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.save_pdf)) }, onClick = {
+                                    exportMenu = false; pdfDraft = draft; savePdf.launch("Lumio_Collage.pdf")
+                                })
+                            }
+                        }
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     BoxWithConstraints(
@@ -203,7 +239,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                 Modifier.size(previewWidth, previewHeight)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                                     .testTag("collage_preview")
-                                    .pointerInput(busy, haptics) {
+                                    .pointerInput(busy) {
                                         if (busy) return@pointerInput
                                         var lastDividerTap: Triple<CollageLayout, CollageDivider, Long>? = null
                                         awaitEachGesture {
@@ -267,9 +303,6 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                                             draft = currentGeometry.moveDivider(activeDivider, value)
                                                             val isSnapped = value == activeDivider.equalPosition &&
                                                                 CollageGeometry(draft, geometry.width, geometry.height).fraction(activeDivider) == value
-                                                            if (isSnapped && !snapped) {
-                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            }
                                                             snapped = isSnapped
                                                         }
                                                         id != null -> {
@@ -460,42 +493,6 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                 else draft.copy(borderColor = color)
             colorTarget = null
         }
-    }
-    export?.let { share ->
-        AlertDialog(
-            onDismissRequest = { export = null },
-            title = { Text(if (share) "Share collage" else "Save collage") },
-            text = {
-                Column {
-                    imageFormats.take(2).asReversed().forEach { format ->
-                        TextButton(onClick = {
-                            export = null
-                            val snapshot = draft
-                            busy = true
-                            coroutine.launch {
-                                try {
-                                    val uri = withContext(Dispatchers.IO) { exportCollage(context, snapshot, format, share) }
-                                    if (share) {
-                                        com.lumio.gallery.data.ShareTools.send(context, uri, format.mime, "Share collage")
-                                    } else {
-                                        savedDraft = snapshot
-                                        Toast.makeText(context, "Collage saved", Toast.LENGTH_SHORT).show()
-                                        onSaved()
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, "Could not export collage", Toast.LENGTH_SHORT).show()
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }) { Text(format.name) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { export = null }) { Text("Cancel") } }
-        )
     }
     if (confirmExit) DiscardChangesDialog(onCancel = { confirmExit = false }, onDiscard = onClose)
 }

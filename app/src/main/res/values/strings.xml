@@ -194,7 +194,7 @@
     <string name="label_wallpaper">Set as wallpaper</string>
     <string name="discard_message">Your unsaved changes will be lost.</string>
     <string name="widget_settings">Widgets</string>
-    <string name="widget_interval_limit">Slideshow interval. Android schedules updates from 15 minutes, and may update later.</string>
+    <string name="widget_interval_limit">Actual photo refresh timing depends on Android scheduling and may be slightly delayed.</string>
     <string name="widget_one_minute">1 minute</string>
     <string name="widget_minutes">%1$d minutes</string>
     <string name="widget_one_hour">1 hour</string>
@@ -203,4 +203,20 @@
     <string name="nav_swap">Swap with %1$s</string>
     <string name="nav_customize_hint">Drag to reorder, or tap a shortcut to move or swap it.</string>
     <string name="nav_reset">Reset to default</string>
+    <string name="save_png">Save as PNG</string>
+    <string name="save_pdf">Save as PDF</string>
+    <string name="create_pdf">Create PDF</string>
+    <string name="export_failed">Could not complete the operation</string>
+    <string name="pdf_limit">Choose at most 200 photos per PDF.</string>
+    <string name="find_duplicates">Find Duplicates</string>
+    <string name="scan_duplicates">Scan files</string>
+    <string name="no_duplicates">No exact duplicates found</string>
+    <string name="duplicate_group">Duplicate group %1$d</string>
+    <string name="on_this_day">On This Day</string>
+    <string name="no_memories">No photos from this day in previous years</string>
+    <string name="nav_drop_at">Move to %1$s</string>
+    <string name="copy_image">Copy to Clipboard</string>
+    <string name="private_sharing">Private Sharing</string>
+    <string name="pip">Picture-in-Picture</string>
+    <string name="pip_unavailable">Picture-in-Picture is unavailable</string>
 </resources>
