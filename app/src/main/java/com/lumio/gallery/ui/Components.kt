@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
@@ -51,14 +53,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Photo
-import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
@@ -90,6 +88,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import com.lumio.gallery.R
+import com.lumio.gallery.ui.theme.LumioDimensions
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -373,7 +375,7 @@ fun SelectionTopBar(count: Int, allSelected: Boolean, onToggleAll: () -> Unit, o
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(
                 Modifier.clickable(onClick = onToggleAll).padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -392,15 +394,15 @@ fun SelectionTopBar(count: Int, allSelected: Boolean, onToggleAll: () -> Unit, o
 }
 
 @Composable
-private fun ActionButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun ActionButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     Column(
-        Modifier.clip(RoundedCornerShape(20.dp)).clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier.heightIn(min = LumioDimensions.TouchTarget).clip(MaterialTheme.shapes.medium)
+            .clickable(enabled = enabled, onClick = onClick).padding(vertical = LumioDimensions.Small),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = label, tint = tint)
-        Text(label, fontSize = 11.sp, color = tint)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -415,29 +417,29 @@ fun SelectionBar(
     onMore: (() -> Unit)? = null
 ) {
     Surface(
-        modifier = modifier.navigationBarsPadding().padding(16.dp),
-        shape = RoundedCornerShape(32.dp),
+        modifier = modifier.navigationBarsPadding().padding(LumioDimensions.ScreenPadding),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 8.dp
     ) {
-        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (onCreate != null) ActionButton(Icons.Outlined.Add, "Create", enabled, onCreate)
-            ActionButton(Icons.Outlined.Share, "Share", enabled, onShare)
-            ActionButton(Icons.Outlined.FavoriteBorder, "Favourite", enabled, onFavorite)
-            ActionButton(Icons.Outlined.Delete, "Delete", enabled, onDelete)
-            if (onMore != null) ActionButton(Icons.Outlined.MoreVert, "More", enabled, onMore)
+        Row(Modifier.widthIn(max = 440.dp).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onCreate != null) ActionButton(Icons.Outlined.Add, stringResource(R.string.ui_add), enabled, Modifier.weight(1f), onCreate)
+            ActionButton(Icons.Outlined.Share, stringResource(R.string.ui_share), enabled, Modifier.weight(1f), onShare)
+            ActionButton(Icons.Outlined.FavoriteBorder, stringResource(R.string.ui_favourite), enabled, Modifier.weight(1f), onFavorite)
+            ActionButton(Icons.Outlined.Delete, stringResource(R.string.ui_delete), enabled, Modifier.weight(1f), onDelete)
+            if (onMore != null) ActionButton(Icons.Outlined.MoreVert, stringResource(R.string.ui_more), enabled, Modifier.weight(1f), onMore)
         }
     }
 }
 
 /* ---------- floating bottom navigation ---------- */
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+private data class Tab(val route: String, val label: Int, val icon: Int)
 
 private val TABS = listOf(
-    Tab("pictures", "Pictures", Icons.Outlined.Photo),
-    Tab("albums", "Albums", Icons.Outlined.PhotoAlbum),
-    Tab("collections", "Collections", Icons.Outlined.CollectionsBookmark)
+    Tab("pictures", R.string.ui_pictures, R.drawable.symbol_pictures),
+    Tab("albums", R.string.ui_albums, R.drawable.symbol_albums),
+    Tab("collections", R.string.ui_collections, R.drawable.symbol_collections)
 )
 
 @Composable
@@ -446,28 +448,29 @@ fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit) 
     val monochrome = Appearance.color == ThemeColor.BLACK
     Surface(
         modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
-        shape = RoundedCornerShape(34.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = 10.dp,
         tonalElevation = 6.dp
     ) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            (TABS + Tab("menu", "Menu", Icons.Outlined.Menu)).forEach { t ->
+            (TABS + Tab("menu", R.string.ui_menu, R.drawable.symbol_menu)).forEach { t ->
                 val sel = current == t.route
                 val bg by animateColorAsState(
                     if (!sel) Color.Transparent else if (monochrome) colors.secondary else colors.secondaryContainer,
                     label = "tabBg"
                 )
                 Column(
-                    modifier = Modifier.weight(1f).testTag("bottom-nav-${t.route}").clip(RoundedCornerShape(28.dp)).background(bg)
+                    modifier = Modifier.weight(1f).testTag("bottom-nav-${t.route}").clip(MaterialTheme.shapes.large).background(bg)
                         .clickable { if (t.route == "menu") onMenu() else onSelect(t.route) }.padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val foreground = if (!monochrome) LocalContentColor.current
                         else if (sel) colors.onSecondary else colors.onSurfaceVariant
-                    Icon(t.icon, contentDescription = t.label, tint = foreground)
+                    val label = stringResource(t.label)
+                    Icon(painterResource(t.icon), contentDescription = label, tint = foreground)
                     Text(
-                        t.label, fontSize = 11.sp, maxLines = 1,
+                        label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = if (monochrome) foreground else Color.Unspecified,
                         fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.Bold else null
                     )

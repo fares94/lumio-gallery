@@ -1,6 +1,5 @@
 package com.lumio.gallery.ui.screens
 
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -477,13 +476,7 @@ internal fun CollageScreen(initial: List<Uri>, onClose: () -> Unit, onSaved: () 
                                 try {
                                     val uri = withContext(Dispatchers.IO) { exportCollage(context, snapshot, format, share) }
                                     if (share) {
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = format.mime
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            clipData = android.content.ClipData.newRawUri("Collage", uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(send, "Share collage"))
+                                        com.lumio.gallery.data.ShareTools.send(context, uri, format.mime, "Share collage")
                                     } else {
                                         savedDraft = snapshot
                                         Toast.makeText(context, "Collage saved", Toast.LENGTH_SHORT).show()

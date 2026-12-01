@@ -1,5 +1,8 @@
 package com.lumio.gallery.data
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -9,6 +12,30 @@ import java.io.File
 import java.nio.ByteBuffer
 
 object ShareTools {
+    fun image(context: Context, bitmap: Bitmap, format: ImageFormat, quality: Int, prefix: String): Uri {
+        val directory = File(context.cacheDir, "sanitized-share").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        val file = File.createTempFile(prefix, ".${format.extension}", directory)
+        try {
+            file.outputStream().use { check(bitmap.compress(format.compress, quality, it)) }
+            return FileProvider.getUriForFile(context, context.packageName + ".share", file)
+        } catch (failure: Throwable) {
+            file.delete()
+            throw failure
+        }
+    }
+
+    fun send(context: Context, uri: Uri, mime: String, title: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(title, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, title))
+    }
+
     fun sanitized(context:Context,item:MediaItem):android.net.Uri {
         val dir=File(context.cacheDir,"sanitized-share").apply{mkdirs()};val file=File.createTempFile("media_",if(item.isVideo)".mp4" else ".jpg",dir)
         try {if(item.isVideo)stripVideo(context,item,file)else{val b=readBitmap(context,item.uri,8192);try{file.outputStream().use{check(b.compress(Bitmap.CompressFormat.JPEG,95,it))}}finally{b.recycle()}};return FileProvider.getUriForFile(context,context.packageName+".share",file)}catch(e:Exception){file.delete();throw e}

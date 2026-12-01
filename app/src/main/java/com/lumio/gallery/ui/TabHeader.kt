@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,8 +24,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import com.lumio.gallery.R
+import com.lumio.gallery.ui.theme.LumioDimensions
 import androidx.compose.ui.text.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,8 +40,8 @@ object HeaderSpec {
     val Height = 80.dp
     val StartPadding = 20.dp    // title left edge
     val EndPadding = 4.dp       // right edge of the last action
-    val ActionSize = 48.dp      // touch target of every action
-    val IconSize = 24.dp        // icon size of every action
+    val ActionSize = LumioDimensions.TouchTarget      // touch target of every action
+    val IconSize = LumioDimensions.Icon        // icon size of every action
 }
 
 /** Shared tab and subpage header. Tabs reserve a menu target next to Search. */
@@ -72,7 +72,7 @@ fun TabHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            HeaderAction(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
+            HeaderAction(R.drawable.symbol_back, R.string.ui_back, onBack)
         }
         Column(
             modifier = Modifier.weight(1f),
@@ -94,15 +94,15 @@ fun TabHeader(
         }
 
         trailing()
-        if (onAdd != null) HeaderAction(Icons.Outlined.Add, "Add", onAdd)
+        if (onAdd != null) HeaderAction(R.drawable.symbol_add, R.string.ui_add, onAdd)
 
-        if (onSearch != null) HeaderAction(Icons.Outlined.Search, "Search", onSearch)
+        if (onSearch != null) HeaderAction(R.drawable.symbol_search, R.string.ui_search, onSearch)
 
         if (menu != null || onSearch != null) {
             Box(Modifier.size(HeaderSpec.ActionSize)) {
                 if (menu != null) {
                     var open by remember { mutableStateOf(false) }
-                    HeaderAction(Icons.Outlined.MoreVert, "More") { open = true }
+                    HeaderAction(R.drawable.symbol_more, R.string.ui_more) { open = true }
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                         menu(this) { open = false }
                     }
@@ -113,9 +113,9 @@ fun TabHeader(
 }
 
 @Composable
-private fun HeaderAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun HeaderAction(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(HeaderSpec.ActionSize)) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(HeaderSpec.IconSize))
+        Icon(painterResource(icon), contentDescription = stringResource(label), modifier = Modifier.size(HeaderSpec.IconSize))
     }
 }
 

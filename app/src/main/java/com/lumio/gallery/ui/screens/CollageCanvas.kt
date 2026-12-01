@@ -8,13 +8,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
-import androidx.core.content.FileProvider
 import com.lumio.gallery.R
 import com.lumio.gallery.data.ImageFormat
 import com.lumio.gallery.data.readBitmap
 import com.lumio.gallery.data.savePhotoCopy
 import kotlinx.coroutines.ensureActive
-import java.io.File
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -428,15 +426,7 @@ internal suspend fun exportCollage(context: Context, draft: CollageDraft, format
         cancellation.ensureActive()
         val quality = if (format.mime == "image/jpeg") 97 else 100
         if (!share) return savePhotoCopy(context, output, format, quality, "Lumio_Collage_${System.currentTimeMillis()}")
-        val directory = File(context.cacheDir, "sanitized-share").apply { mkdirs() }
-        val file = File.createTempFile("Lumio_Collage_", ".${format.extension}", directory)
-        try {
-            file.outputStream().use { check(output.compress(format.compress, quality, it)) { "Encoding failed" } }
-            return FileProvider.getUriForFile(context, context.packageName + ".share", file)
-        } catch (e: Exception) {
-            file.delete()
-            throw e
-        }
+        return com.lumio.gallery.data.ShareTools.image(context, output, format, quality, "Lumio_Collage_")
     } finally {
         output.recycle()
     }

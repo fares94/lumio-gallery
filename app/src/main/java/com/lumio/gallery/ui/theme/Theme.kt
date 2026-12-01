@@ -67,6 +67,16 @@ object Appearance {
 internal fun useDarkColors(mode: String, systemDark: Boolean) =
     when (mode) { "dark" -> true; "light" -> false; else -> systemDark }
 
+internal object LumioDimensions {
+    val Small = 8.dp
+    val Medium = 12.dp
+    val ScreenPadding = 16.dp
+    val Icon = 24.dp
+    val TouchTarget = 48.dp
+}
+
+private val LumioTypography = Typography()
+
 private val LumioShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(14.dp),
@@ -79,7 +89,7 @@ private val LumioShapes = Shapes(
 fun LumioTheme(content: @Composable () -> Unit) {
     val dark = useDarkColors(Appearance.mode, isSystemInDarkTheme())
     val scheme = colorSchemeFor(Appearance.color, dark)
-    MaterialTheme(colorScheme = scheme, shapes = LumioShapes, typography = Typography(), content = content)
+    MaterialTheme(colorScheme = scheme, shapes = LumioShapes, typography = LumioTypography, content = content)
 }
 
 @Composable

@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -223,19 +224,59 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             } catch (e: Exception) { message = "Save failed: ${e.message.orEmpty()}" } finally { busy = false }
         }
     }
+    val shareTitle = stringResource(R.string.photo_share)
+    fun share() {
+        if (busy) return
+        finishSlider()
+        val state = edit
+        busy = true
+        scope.launch {
+            try {
+                val format = imageFormats[1] // PNG also preserves transparent pixels.
+                val uri = withContext(Dispatchers.IO) {
+                    val original = readBitmap(ctx, item.uri, maxSide = Int.MAX_VALUE)
+                    try {
+                        val output = renderPhoto(original, state)
+                        try {
+                            ShareTools.image(ctx, output, format, 100, "Lumio_Edit_")
+                        } finally {
+                            if (output !== original) output.recycle()
+                        }
+                    } finally {
+                        original.recycle()
+                    }
+                }
+                ShareTools.send(ctx, uri, format.mime, shareTitle)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = ctx.getString(R.string.photo_share_failed)
+            } catch (_: OutOfMemoryError) {
+                message = ctx.getString(R.string.photo_share_failed)
+            } finally {
+                busy = false
+            }
+        }
+    }
     val overwrite = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) imageFormats.firstOrNull { it.mime == item.mime }?.let { save(false,it,95,item.name) }
         else message = "Original unchanged"
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        ScreenHeader("Edit photo", onBack = { requestBack() }) {
-            TextButton(enabled = !busy && edit != PhotoEdit(), onClick = { confirmDiscard { change(PhotoEdit()) } }) { Text("Revert") }
+        ScreenHeader(stringResource(R.string.photo_edit_title), onBack = { requestBack() }) {
+            IconButton(enabled = !busy && source != null, onClick = ::share) {
+                Icon(painterResource(R.drawable.symbol_share), shareTitle)
+            }
             TextButton(enabled = !busy && source != null, onClick = {
                 if (imageFormats.none { it.mime == item.mime }) { message = "This format cannot be overwritten. Use Save as."; saveDialog = true }
                 else try { overwrite.launch(IntentSenderRequest.Builder(MediaStore.createWriteRequest(ctx.contentResolver,listOf(item.uri)).intentSender).build()) } catch (e: Exception) { message = "Cannot request write access" }
-            }) { Text("Save") }
+            }) { Text(stringResource(R.string.photo_save)) }
             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert,"More") }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.photo_revert)) }, enabled = !busy && edit != PhotoEdit(), onClick = {
+                        menu = false
+                        confirmDiscard { change(PhotoEdit()) }
+                    })
                     DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; selectTool("Resize") })
                     DropdownMenuItem(text = { Text("Save a copy") }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
                     DropdownMenuItem(text = { Text("Save as") }, onClick = { menu = false; saveDialog = true })
@@ -378,8 +419,31 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             TextButton(enabled=undo.isNotEmpty(),onClick={ finishSlider(); redo.add(edit); edit=undo.removeAt(undo.lastIndex) }) { Text("Undo") }
             TextButton(enabled=redo.isNotEmpty(),onClick={ finishSlider(); if (redo.isNotEmpty()) { undo.add(edit); edit=redo.removeAt(redo.lastIndex) } }) { Text("Redo") }
         }
-        LazyRow(modifier = Modifier.semantics { contentDescription = "Editing tools" },
-            contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { items(listOf("Crop","Resize","Filters","Adjust","Draw","Blur","Text","Shapes")) { t -> FilterChip(selected=tab==t,onClick={selectTool(t)},label={Text(if (t == "Shapes") stringResource(R.string.photo_shapes) else t)}) } }
+        val tools = listOf(
+            Triple("Crop", R.string.photo_crop, R.drawable.symbol_crop),
+            Triple("Resize", R.string.photo_resize, null),
+            Triple("Filters", R.string.photo_filters, null),
+            Triple("Adjust", R.string.photo_adjust, R.drawable.symbol_adjust),
+            Triple("Draw", R.string.photo_draw, R.drawable.symbol_draw),
+            Triple("Blur", R.string.photo_blur_tool, R.drawable.symbol_blur),
+            Triple("Text", R.string.photo_text_tool, R.drawable.symbol_text),
+            Triple("Shapes", R.string.photo_shapes, R.drawable.symbol_shapes)
+        )
+        val toolsLabel = stringResource(R.string.photo_tools)
+        LazyRow(
+            modifier = Modifier.semantics { contentDescription = toolsLabel },
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(tools, key = { it.first }) { (tool, label, icon) ->
+                FilterChip(selected = tab == tool, onClick = { selectTool(tool) }, label = {
+                    Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp))
+                        Text(stringResource(label))
+                    }
+                })
+            }
+        }
         Column(Modifier.fillMaxWidth().heightIn(max=215.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
             when(tab) {
                 "Crop" -> {

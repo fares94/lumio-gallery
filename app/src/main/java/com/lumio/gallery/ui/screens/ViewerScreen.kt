@@ -1,5 +1,6 @@
 package com.lumio.gallery.ui.screens
 
+import androidx.compose.ui.res.painterResource
 import android.app.Activity
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -96,6 +97,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -646,6 +648,7 @@ private fun VideoPage(
     var loop by remember(item.uri){mutableStateOf(true)}
     var position by remember(item.uri){mutableStateOf(0L)}
     var duration by remember(item.uri){mutableStateOf(item.durationMs.coerceAtLeast(1L))}
+    var rotation by remember(item.uri) { mutableIntStateOf(0) }
     var firstFrame by remember(exo) { mutableStateOf(false) }
     val currentPage by rememberUpdatedState(active)
     DisposableEffect(exo) {
@@ -692,16 +695,19 @@ private fun VideoPage(
     }
     val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
-        ZoomVideo(exo, active, keepScreenOn, allowZoom, onTap, onZoomed, thumbnail.takeUnless { firstFrame })
+        ZoomVideo(exo, active, keepScreenOn, allowZoom, onTap, onZoomed, thumbnail.takeUnless { firstFrame }, rotation)
         if (controlsVisible) Column(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
                 .background(Color(0x66000000))
         ) {
         Slider(value=position.toFloat().coerceIn(0f,duration.toFloat()),onValueChange={exo.seekTo(it.toLong());position=it.toLong()},valueRange=0f..duration.toFloat(),modifier=Modifier.padding(horizontal=16.dp))
+            Text(com.lumio.gallery.ui.formatDuration(position)+" / "+com.lumio.gallery.ui.formatDuration(duration),color=Color.White, modifier = Modifier.align(Alignment.CenterHorizontally), maxLines = 1)
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
             IconButton(onClick={if(exo.playWhenReady && exo.playbackState != Player.STATE_ENDED) exo.pause() else { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,"Play/Pause",tint=Color.White)}
-            Text(com.lumio.gallery.ui.formatDuration(position)+" / "+com.lumio.gallery.ui.formatDuration(duration),color=Color.White)
             IconButton(onClick={muted=!muted;exo.volume=if(muted)0f else 1f}){Icon(if(muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,"Mute",tint=Color.White)}
+            IconButton(onClick = { rotation = (rotation + 90) % 360 }) {
+                Icon(painterResource(R.drawable.symbol_rotate), stringResource(R.string.video_rotate_display), tint = Color.White)
+            }
             IconButton(onClick={loop=!loop;exo.repeatMode=if(loop)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF}){Icon(Icons.Outlined.Repeat,"Loop",tint=if(loop)Color.White else Color.Gray)}
             IconButton(onClick={val at=exo.currentPosition;scope.launch{try{withContext(Dispatchers.IO){val r=MediaMetadataRetriever();try{r.setDataSource(ctx,item.uri);val b=r.getFrameAtTime(at*1000,MediaMetadataRetriever.OPTION_CLOSEST)?:error("No frame");try{com.lumio.gallery.data.savePhotoCopy(ctx,b,com.lumio.gallery.data.imageFormats.first(),95,"Video_"+System.currentTimeMillis())}finally{b.recycle()}}finally{r.release()}};Toast.makeText(ctx,"Screenshot saved",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(ctx,"Could not capture frame",Toast.LENGTH_SHORT).show()}}}){Icon(Icons.Outlined.CameraAlt,"Screenshot",tint=Color.White)}
         }
@@ -716,7 +722,8 @@ internal fun ZoomVideo(
     allowZoom: Boolean,
     onTap: () -> Unit,
     onZoomed: (Boolean) -> Unit,
-    thumbnail: Bitmap? = null
+    thumbnail: Bitmap? = null,
+    rotation: Int = 0
 ) {
     val tap by rememberUpdatedState(onTap)
     val zoomed by rememberUpdatedState(onZoomed)
@@ -734,34 +741,42 @@ internal fun ZoomVideo(
     }
 
     Box(Modifier.fillMaxSize().clipToBounds()) {
-        AndroidView(
-            factory = { context ->
-                (LayoutInflater.from(context).inflate(R.layout.gallery_video_player, null) as PlayerView).apply {
-                    isClickable = false
-                }
-            },
-            update = {
-                it.player = player
-                it.keepScreenOn = active && keepScreenOn
-            },
-            modifier = Modifier.matchParentSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
+        Box(Modifier.matchParentSize().graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = offset.x
+            translationY = offset.y
+        }.layout { measurable, constraints ->
+            val quarterTurn = rotation % 180 != 0
+            val childConstraints = if (quarterTurn) androidx.compose.ui.unit.Constraints.fixed(
+                constraints.maxHeight, constraints.maxWidth
+            ) else constraints
+            val child = measurable.measure(childConstraints)
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                child.placeWithLayer(
+                    (constraints.maxWidth - child.width) / 2,
+                    (constraints.maxHeight - child.height) / 2
+                ) { rotationZ = rotation.toFloat() }
             }
-        )
-        if (thumbnail != null) {
-            Image(
-                remember(thumbnail) { thumbnail.asImageBitmap() }, null,
-                Modifier.matchParentSize().graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+        }) {
+            AndroidView(
+                factory = { context ->
+                    (LayoutInflater.from(context).inflate(R.layout.gallery_video_player, null) as PlayerView).apply {
+                        isClickable = false
+                    }
                 },
-                contentScale = ContentScale.Fit
+                update = {
+                    it.player = player
+                    it.keepScreenOn = active && keepScreenOn
+                },
+                modifier = Modifier.matchParentSize()
             )
+            if (thumbnail != null) {
+                Image(
+                    remember(thumbnail) { thumbnail.asImageBitmap() }, null,
+                    Modifier.matchParentSize(), contentScale = ContentScale.Fit
+                )
+            }
         }
         Box(
             Modifier.matchParentSize()

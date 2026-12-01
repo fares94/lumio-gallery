@@ -27,6 +27,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.unit.LayoutDirection
+import com.lumio.gallery.R
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -108,11 +115,23 @@ internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long?, onClose: ()
         ) { index ->
             AsyncImage(photos.getOrNull(index)?.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
-        Box(Modifier.matchParentSize().semantics { stateDescription = "Photo ${page + 1} of ${photos.size}" }.pointerInput(photos.size) {
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val position = stringResource(R.string.slideshow_position, page + 1, photos.size)
+        val previous = stringResource(R.string.slideshow_previous)
+        val next = stringResource(R.string.slideshow_next)
+        val toggleControls = stringResource(R.string.slideshow_controls)
+        Box(Modifier.matchParentSize().semantics {
+            stateDescription = position
+            onClick(toggleControls) { controls = !controls; true }
+            if (photos.size > 1) customActions = listOf(
+                CustomAccessibilityAction(previous) { advance(-1); manualNavigation++; true },
+                CustomAccessibilityAction(next) { advance(1); manualNavigation++; true }
+            )
+        }.pointerInput(photos.size, rtl) {
             detectTapGestures { tap ->
                 when {
-                    tap.x < size.width / 3f -> { advance(-1); manualNavigation++ }
-                    tap.x > size.width * 2 / 3f -> { advance(1); manualNavigation++ }
+                    tap.x < size.width / 3f -> { advance(if (rtl) 1 else -1); manualNavigation++ }
+                    tap.x > size.width * 2 / 3f -> { advance(if (rtl) -1 else 1); manualNavigation++ }
                     else -> controls = !controls
                 }
             }
