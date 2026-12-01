@@ -66,6 +66,7 @@ import com.lumio.gallery.R
 import com.lumio.gallery.data.*
 import com.lumio.gallery.ui.ScreenHeader
 import com.lumio.gallery.ui.GalleryViewModel
+import com.lumio.gallery.ui.theme.LumioDimensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -278,10 +279,10 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                         confirmDiscard { change(PhotoEdit()) }
                     })
                     DropdownMenuItem(text = { Text("Resize") }, onClick = { menu = false; selectTool("Resize") })
-                    DropdownMenuItem(text = { Text("Save a copy") }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
-                    DropdownMenuItem(text = { Text("Save as") }, onClick = { menu = false; saveDialog = true })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.label_save_copy)) }, onClick = { menu = false; save(true,imageFormats.firstOrNull { it.mime == item.mime } ?: imageFormats.first(),95,name) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.label_save_as)) }, onClick = { menu = false; saveDialog = true })
                     DropdownMenuItem(
-                        text = { Text("Set as wallpaper") }, enabled = source != null && !busy, onClick = {
+                        text = { Text(stringResource(R.string.label_wallpaper)) }, enabled = source != null && !busy, onClick = {
                             menu = false
                             val state = edit
                             busy = true
@@ -306,7 +307,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                             }
                         }
                     )
-                    DropdownMenuItem(text = { Text("Start slideshow") }, onClick = { menu = false; onSlideshow(photos.ifEmpty { listOf(item) }, item.id) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.label_start_slideshow)) }, onClick = { menu = false; onSlideshow(photos.ifEmpty { listOf(item) }, item.id) })
                 }
             }
         }
@@ -416,8 +417,8 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         }
         if (message.isNotEmpty()) Text(message,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(horizontal=16.dp))
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center) {
-            TextButton(enabled=undo.isNotEmpty(),onClick={ finishSlider(); redo.add(edit); edit=undo.removeAt(undo.lastIndex) }) { Text("Undo") }
-            TextButton(enabled=redo.isNotEmpty(),onClick={ finishSlider(); if (redo.isNotEmpty()) { undo.add(edit); edit=redo.removeAt(redo.lastIndex) } }) { Text("Redo") }
+            TextButton(enabled=undo.isNotEmpty(),onClick={ finishSlider(); redo.add(edit); edit=undo.removeAt(undo.lastIndex) }) { Text(stringResource(R.string.label_undo)) }
+            TextButton(enabled=redo.isNotEmpty(),onClick={ finishSlider(); if (redo.isNotEmpty()) { undo.add(edit); edit=redo.removeAt(redo.lastIndex) } }) { Text(stringResource(R.string.label_redo)) }
         }
         val tools = listOf(
             Triple("Crop", R.string.photo_crop, R.drawable.symbol_crop),
@@ -432,8 +433,8 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         val toolsLabel = stringResource(R.string.photo_tools)
         LazyRow(
             modifier = Modifier.semantics { contentDescription = toolsLabel },
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = LumioDimensions.Medium),
+            horizontalArrangement = Arrangement.spacedBy(LumioDimensions.Small)
         ) {
             items(tools, key = { it.first }) { (tool, label, icon) ->
                 FilterChip(selected = tab == tool, onClick = { selectTool(tool) }, label = {
@@ -448,9 +449,9 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             when(tab) {
                 "Crop" -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick={change(edit.rotateClockwise())}){Text("Rotate")}
-                        TextButton(onClick={change(edit.flipHorizontally())}){Text("Flip")}
-                        TextButton(onClick={change(edit.copy(left=0f,top=0f,right=1f,bottom=1f))}){Text("Reset crop")}
+                        TextButton(onClick={change(edit.rotateClockwise())}){Text(stringResource(R.string.label_rotate))}
+                        TextButton(onClick={change(edit.flipHorizontally())}){Text(stringResource(R.string.label_flip))}
+                        TextButton(onClick={change(edit.copy(left=0f,top=0f,right=1f,bottom=1f))}){Text(stringResource(R.string.label_reset_crop))}
                     }
                     Row { listOf("1:1" to 1f,"4:3" to 4f/3f,"16:9" to 16f/9f).forEach { (label,r) -> TextButton(onClick={source?.let { b -> val aspect=if (edit.rotation % 180 == 0) b.width.toFloat()/b.height else b.height.toFloat()/b.width; val w=(r/aspect).coerceAtMost(1f); val h=(aspect/r).coerceAtMost(1f); change(edit.copy(left=(1-w)/2,top=(1-h)/2,right=(1+w)/2,bottom=(1+h)/2)) }}){Text(label)} } }
                     val straightenLabel = stringResource(R.string.photo_straighten)
@@ -475,7 +476,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                     )
                 }
                 "Resize" -> { Text("${edit.scale}%  ·  ${preview?.width ?: 0} × ${preview?.height ?: 0} preview"); Slider(edit.scale.toFloat(),{change(edit.copy(scale=it.toInt()))},valueRange=20f..100f,steps=3) }
-                "Filters" -> Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { TextButton(onClick={change(edit.copy(saturation=1f,contrast=1f,brightness=0f))}){Text("Original")}; TextButton(onClick={change(edit.copy(saturation=0f))}){Text("B&W")}; TextButton(onClick={change(edit.copy(saturation=1.5f,contrast=1.1f))}){Text("Vivid")} }
+                "Filters" -> Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { TextButton(onClick={change(edit.copy(saturation=1f,contrast=1f,brightness=0f))}){Text(stringResource(R.string.label_original))}; TextButton(onClick={change(edit.copy(saturation=0f))}){Text("B&W")}; TextButton(onClick={change(edit.copy(saturation=1.5f,contrast=1.1f))}){Text(stringResource(R.string.label_vivid))} }
                 "Adjust" -> {
                     val reset = edit.resetAdjustments()
                     TextButton(enabled = !busy && reset != edit, onClick = {
@@ -539,11 +540,11 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                     Row {
                         TextButton(enabled = !busy && edit.blur.strokes.isNotEmpty(), onClick = {
                             change(edit.copy(blur = edit.blur.copy(strokes = edit.blur.strokes.dropLast(1))))
-                        }) { Text("Undo stroke") }
+                        }) { Text(stringResource(R.string.label_undo_stroke)) }
                         TextButton(enabled = !busy && edit.blur != blurSession, onClick = {
                             confirmDiscard { change(edit.copy(blur = blurSession)) }
-                        }) { Text("Clear") }
-                        TextButton(enabled = !busy, onClick = { selectTool("") }) { Text("Done") }
+                        }) { Text(stringResource(R.string.label_clear)) }
+                        TextButton(enabled = !busy, onClick = { selectTool("") }) { Text(stringResource(R.string.label_done)) }
                     }
                 }
                 "Shapes" -> PhotoShapeControls(
@@ -626,7 +627,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         TextButton(onClick = { textColour = "Text color" }) { Text("Text color") }
                         TextButton(onClick = { textColour = "Text background" }) { Text("Text background") }
-                        TextButton(onClick = { selectTool("") }) { Text("Done") }
+                        TextButton(onClick = { selectTool("") }) { Text(stringResource(R.string.label_done)) }
                     }
                 }
             }
@@ -659,7 +660,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     discardAction?.let { action ->
         DiscardChangesDialog(onCancel = { discardAction = null }, onDiscard = { discardAction = null; action() })
     }
-    if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text("Save as")},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text("Cancel")}})
+    if (saveDialog) AlertDialog(onDismissRequest={saveDialog=false},title={Text(stringResource(R.string.label_save_as))},text={Column(Modifier.verticalScroll(rememberScrollState())) { OutlinedTextField(name,{name=it},label={Text("File name")}); imageFormats.forEach { f -> Row(Modifier.fillMaxWidth().clickable{format=f},verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.name)} }; if(format.mime!="image/png"){Text("Quality ${quality.toInt()}%");Slider(quality,{quality=it},valueRange=20f..100f)}; Text("Original will remain unchanged") }},confirmButton={TextButton(enabled=!busy,onClick={saveDialog=false;save(true,format,quality.toInt(),name)}){Text("Save")}},dismissButton={TextButton(onClick={saveDialog=false}){Text(stringResource(R.string.label_cancel))}})
 }
 
 internal enum class OverlayTool { TEXT, SHAPES }

@@ -58,18 +58,15 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     val batch = async(start = CoroutineStart.LAZY) {
                         val repository = MediaRepository(applicationContext)
                         val checkpoint = applicationContext.getSharedPreferences("lumio_index_generation_v3", Context.MODE_PRIVATE)
-                        val generation = "camera-screenshots:" + repository.generation().toSortedMap() + ":" +
+                        fun generation() = "camera-screenshots:" + repository.generation().toSortedMap() + ":" +
                             checkpoint.getLong("revision", 0)
-                        if (checkpoint.getString("completed", null) == generation) {
-                            index.repairPeople()
-                            return@async false
-                        }
+                        val startedGeneration = generation()
+                        if (checkpoint.getString("completed", null) == startedGeneration) return@async false
                         val media = repository.load(false)
-                        if (checkpoint.getString("pruned", null) != generation) {
+                        if (checkpoint.getString("pruned", null) != startedGeneration) {
                             index.pruneOutsideScope(media)
-                            checkpoint.edit().putString("pruned", generation).apply()
+                            checkpoint.edit().putString("pruned", startedGeneration).apply()
                         }
-                        index.repairPeople()
                         val pending = ArrayDeque(index.pending(media))
                         var anotherAttempt = false
                         if (pending.isNotEmpty()) SmartModels(applicationContext).use { models ->
@@ -83,8 +80,8 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                                 }
                             }
                         }
-                        val remaining = pending.isNotEmpty() || anotherAttempt
-                        if (!remaining) checkpoint.edit().putString("completed", generation).apply()
+                        val remaining = pending.isNotEmpty() || anotherAttempt || generation() != startedGeneration
+                        if (!remaining) checkpoint.edit().putString("completed", startedGeneration).apply()
                         remaining
                     }
                     val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->

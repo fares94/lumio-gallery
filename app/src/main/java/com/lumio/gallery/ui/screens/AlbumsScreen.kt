@@ -107,7 +107,7 @@ private fun buildAlbums(
 fun AlbumCard(name: String, count: Int, cover: MediaItem?, aspect: Float, onClick: () -> Unit) {
     val ctx = LocalContext.current
     Box(
-        Modifier.aspectRatio(aspect).clip(RoundedCornerShape(24.dp))
+        Modifier.aspectRatio(aspect).clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick)
     ) {
         if (cover != null) {
@@ -181,7 +181,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     Column(Modifier.fillMaxSize().statusBarsPadding().nestedScroll(headerScroll)) {
         val albumCount = "${essentials.size + others.size} albums"
         TabHeader(
-            if (selecting) "${selected.size} selected" else "Albums",
+            if (selecting) "${selected.size} selected" else stringResource(R.string.ui_albums),
             albumCount,
             onSearch = onSearch.takeUnless { selecting },
             onAdd = if (selecting) null else { { create = true } },
@@ -197,7 +197,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
             },
             trailing = {
                 if (selecting) {
-                    TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("Cancel") }
+                    TextButton(onClick = { selecting = false; selected = emptySet() }) { Text(stringResource(R.string.label_cancel)) }
                     TextButton(enabled = selected.isNotEmpty(), onClick = {
                         name = ""; dialog = "group"; selecting = false
                     }) { Text("Group") }
@@ -248,7 +248,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
     }
     if (dialog == "sort") {
         AlertDialog(
-            onDismissRequest = { dialog = "" }, title = { Text("Sort albums") },
+            onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.label_sort_albums)) },
             text = {
                 Column {
                     listOf("Date", "Name", "Size").forEach { option ->
@@ -260,7 +260,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.label_cancel)) } }
         )
     } else if (dialog.isNotEmpty()) {
         val mode = dialog
@@ -276,7 +276,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
         }, confirmButton = { TextButton(enabled = mode in listOf("essential", "hide") || (name.isNotBlank() && (mode != "auto" || rule.isNotBlank()) && (mode != "group" || selected.isNotEmpty())), onClick = {
             when (mode) { "essential" -> vm.setEssentialAlbums(selected); "hide" -> vm.setHiddenAlbums(selected); else -> { vm.createAlbum(name, mode, rule, if (mode == "group") selected else emptySet()); expanded = true } }
             dialog = ""; selected = emptySet()
-        }) { Text("Done") } }, dismissButton = { TextButton(onClick = { dialog = ""; selected = emptySet() }) { Text("Cancel") } })
+        }) { Text(stringResource(R.string.label_done)) } }, dismissButton = { TextButton(onClick = { dialog = ""; selected = emptySet() }) { Text(stringResource(R.string.label_cancel)) } })
     }
 }
 
@@ -284,7 +284,7 @@ fun AlbumsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onSelectionChange: 
 fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -> Unit, onOpen: (String) -> Unit) {
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
-    val people by vm.people.collectAsState()
+    val people by vm.peoplePhotos.collectAsState()
     val records by vm.searchRecords.collectAsState()
     val covers by vm.albumCovers.collectAsState()
     val entries = remember(items, favs, people, records, covers) {
@@ -295,13 +295,13 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
                 AlbumEntry(s, n, l.size, l.firstOrNull(), customCover = covers.coverFor(s, l))
             }.filter { it.count > 0 } + listOf(
                 AlbumEntry("documents", "Documents", documents.size, documents.firstOrNull(), customCover = covers.coverFor("documents", documents)),
-                AlbumEntry("people", "People", people.size, people.firstOrNull()?.faces?.firstOrNull()?.item)
+                AlbumEntry("people", "People", people.size, people.firstOrNull())
             )
     }
     val grid = rememberLazyGridState()
     val (headerExpanded, headerScroll) = rememberExpandableHeader(grid, true)
     Column(Modifier.fillMaxSize().statusBarsPadding().nestedScroll(headerScroll)) {
-        TabHeader("Collections", "${entries.size} collections", onSearch, expanded = headerExpanded)
+        TabHeader(stringResource(R.string.ui_collections), "${entries.size} collections", onSearch, expanded = headerExpanded)
         if (entries.isEmpty()) {
             EmptyState("No collections yet")
         } else {
@@ -396,7 +396,7 @@ internal fun albumMenuOptions(
                         )
                     }
                 },
-                confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } }
+                confirmButton = { TextButton(onClick = { picking = false }) { Text(stringResource(R.string.label_cancel)) } }
             )
         }
     }

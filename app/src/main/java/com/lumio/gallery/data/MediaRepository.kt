@@ -35,14 +35,16 @@ class MediaRepository(private val ctx: Context) {
             MediaStore.getVersion(ctx, volume) to MediaStore.getGeneration(ctx, volume)
         }
 
-    fun load(trashed: Boolean, ids: Set<Long>? = null): List<MediaItem> {
-        if (ids != null && ids.size > 200) return ids.chunked(200).flatMap { load(trashed, it.toSet()) }
+    fun load(trashed: Boolean, ids: Set<Long>? = null, photosOnly: Boolean = false): List<MediaItem> {
+        if (ids != null && ids.size > 200) return ids.chunked(200).flatMap { load(trashed, it.toSet(), photosOnly) }
         if (ids?.isEmpty() == true) return emptyList()
         val out = ArrayList<MediaItem>()
         val args = Bundle().apply {
-            val mediaTypes = arrayOf(FileColumns.MEDIA_TYPE_IMAGE.toString(), FileColumns.MEDIA_TYPE_VIDEO.toString())
+            val mediaTypes = if (photosOnly) arrayOf(FileColumns.MEDIA_TYPE_IMAGE.toString())
+                else arrayOf(FileColumns.MEDIA_TYPE_IMAGE.toString(), FileColumns.MEDIA_TYPE_VIDEO.toString())
+            val typeArguments = mediaTypes.joinToString(", ") { "?" }
             val matchesId = if (ids == null) "" else " AND ${FileColumns._ID} IN (${ids.joinToString(",") { "?" }})"
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${FileColumns.MEDIA_TYPE} IN (?, ?)$matchesId")
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${FileColumns.MEDIA_TYPE} IN ($typeArguments)$matchesId")
             putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, mediaTypes + ids.orEmpty().map(Long::toString))
             putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaColumns.DATE_TAKEN} DESC, ${MediaColumns.DATE_ADDED} DESC")
             putInt(

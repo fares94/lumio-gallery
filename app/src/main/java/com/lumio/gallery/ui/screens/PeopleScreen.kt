@@ -15,20 +15,57 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumio.gallery.R
 import com.lumio.gallery.data.MediaItem
 import com.lumio.gallery.data.PersonFace
 import com.lumio.gallery.data.PeopleSuggestion
 import com.lumio.gallery.data.containsSearchTerms
 import com.lumio.gallery.data.readBitmap
 import com.lumio.gallery.ui.EmptyState
-import com.lumio.gallery.data.INDEX_SCOPE_NOTICE
+import com.lumio.gallery.ui.MediaGrid
 import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.ScreenHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@Composable
+internal fun PeopleFilterScreen(
+    vm: GalleryViewModel,
+    onBack: () -> Unit,
+    onGroups: () -> Unit,
+    onOpen: (MediaItem) -> Unit
+) {
+    val indexed by vm.peoplePhotos.collectAsState()
+    val items by vm.items.collectAsState()
+    val available = remember(items) { items.mapTo(hashSetOf()) { it.uri } }
+    val photos = remember(indexed, available) { indexed.filter { it.uri in available } }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        ScreenHeader(
+            stringResource(R.string.people_filter),
+            stringResource(R.string.label_index_scope),
+            onBack
+        )
+        TextButton(onClick = onGroups, modifier = Modifier.padding(horizontal = 12.dp)) {
+            Text(stringResource(R.string.people_saved_groups))
+        }
+        if (photos.isEmpty()) {
+            EmptyState(stringResource(R.string.people_empty))
+        } else {
+            MediaGrid(photos, emptySet(), "people", vm, false, emptySet(),
+                onClick = {
+                    vm.setDisplayedItems("people", photos)
+                    onOpen(it)
+                },
+                onLongClick = {},
+                viewerAnchors = true
+            )
+        }
+    }
+}
 
 @Composable
 fun PeopleScreen(
@@ -54,15 +91,15 @@ fun PeopleScreen(
     var correcting by remember { mutableStateOf<PersonFace?>(null) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        ScreenHeader(if (personId == null) "People" else person?.name?.ifBlank { "Unnamed person" } ?: "Person", INDEX_SCOPE_NOTICE, onBack)
+        ScreenHeader(if (personId == null) "People" else person?.name?.ifBlank { "Unnamed person" } ?: "Person", stringResource(R.string.label_index_scope), onBack)
         if (personId == null) {
             TextButton(onClick = { showingSuggestions = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
-                Text("Suggestions")
+                Text(stringResource(R.string.label_suggestions))
                 Spacer(Modifier.width(8.dp))
                 Badge { Text(suggestionCount.toString()) }
             }
             OutlinedTextField(
-                query, { query = it }, singleLine = true, label = { Text("Search names") },
+                query, { query = it }, singleLine = true, label = { Text(stringResource(R.string.label_search_names)) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             )
             val matches = people.filter { containsSearchTerms(it.name, query) }
@@ -84,8 +121,8 @@ fun PeopleScreen(
             val photos = remember(person) { person.faces.groupBy { it.item.uri }.values.toList() }
             val media = remember(photos) { photos.map { it.first().item } }
             Row(Modifier.padding(horizontal = 12.dp)) {
-                TextButton(onClick = { name = person.name; naming = true }) { Text("Set name") }
-                TextButton(enabled = people.size > 1, onClick = { merging = true }) { Text("Merge with person") }
+                TextButton(onClick = { name = person.name; naming = true }) { Text(stringResource(R.string.label_set_name)) }
+                TextButton(enabled = people.size > 1, onClick = { merging = true }) { Text(stringResource(R.string.label_merge_person)) }
             }
             LazyColumn {
                 items(photos, key = { it.first().item.uri.toString() }) { faces ->
@@ -95,7 +132,7 @@ fun PeopleScreen(
                         leadingContent = { FaceThumbnail(face) },
                         trailingContent = { TextButton(onClick = {
                             if (faces.size == 1) correcting = face else choosingFace = faces
-                        }) { Text("Correct") } },
+                        }) { Text(stringResource(R.string.label_correct)) } },
                         modifier = Modifier.clickable {
                             vm.setDisplayedItems("person_$personId", media)
                             onOpen(face.item)
@@ -109,10 +146,10 @@ fun PeopleScreen(
     }
 
     if (naming && person != null) AlertDialog(
-        onDismissRequest = { naming = false }, title = { Text("Person name") },
+        onDismissRequest = { naming = false }, title = { Text(stringResource(R.string.label_person_name)) },
         text = { OutlinedTextField(name, { name = it }, singleLine = true) },
         confirmButton = { TextButton(onClick = { vm.namePerson(person.id, name); naming = false }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = { naming = false }) { Text(stringResource(R.string.label_cancel)) } }
     )
     if (choosingFace.isNotEmpty()) AlertDialog(
         onDismissRequest = { choosingFace = emptyList() },
@@ -128,7 +165,7 @@ fun PeopleScreen(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { choosingFace = emptyList() }) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { choosingFace = emptyList() }) { Text(stringResource(R.string.label_cancel)) } }
     )
     if ((merging || correcting != null) && person != null) {
         val face = correcting
@@ -157,7 +194,7 @@ fun PeopleScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = close) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.label_cancel)) } }
         )
     }
 }

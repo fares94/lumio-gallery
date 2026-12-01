@@ -330,7 +330,7 @@ class OfflineSearchIndex(private val context: Context) {
                 put("smart", 1)
             }
             if (database.update("records", values, "k=?", arrayOf(k)) == 0) database.insertOrThrow("records", null, values)
-            peopleMatcher.addFaces(database, k, uri, exact, faces)
+            peopleMatcher.addFaces(database, k, uri, exact, faces, matchBetweenPhotos = false)
             if (exact.isNotEmpty() && database.delete("records", "uri=? AND k!=?", arrayOf(uri, k)) > 0) {
                 deleteEmptyPeople(database)
                 faceEdits.incrementAndGet()
@@ -381,6 +381,17 @@ class OfflineSearchIndex(private val context: Context) {
             faceEdits.incrementAndGet()
             IndexUpdates.changed()
         }
+    }
+
+    fun peoplePhotos(items: List<MediaItem>): List<MediaItem> {
+        val detected = buildSet {
+            db.readableDatabase.rawQuery(
+                """SELECT r.uri FROM records r JOIN faces f ON f.media_key=r.k
+                   UNION SELECT r.uri FROM records r JOIN pending_faces f ON f.media_key=r.k""",
+                null
+            ).use { rows -> while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+        return items.filter { it.isIndexable() && uriKey(it) in detected }
     }
 
     fun people(items: List<MediaItem>): List<Person> {

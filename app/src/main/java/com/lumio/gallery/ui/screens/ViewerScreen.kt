@@ -464,7 +464,7 @@ fun ViewerScreen(
                         Icon(Icons.Outlined.Info, contentDescription = "Details", tint = Color.White)
                     }
                     IconButton(onClick = { trashItem(current) }) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color.White)
+                        Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.label_delete), tint = Color.White)
                     }
                 }
             }
@@ -507,7 +507,7 @@ fun ViewerScreen(
                 details.forEach{Text(it)}
             }
         }
-        if(editingTags)AlertDialog(onDismissRequest={editingTags=false},title={Text("Tags")},text={OutlinedTextField(tagText,{tagText=it},label={Text("Tags")})},confirmButton={TextButton(onClick={vm.setTags(m,tagText);editingTags=false}){Text("Done")}},dismissButton={TextButton(onClick={editingTags=false}){Text("Cancel")}})
+        if(editingTags)AlertDialog(onDismissRequest={editingTags=false},title={Text("Tags")},text={OutlinedTextField(tagText,{tagText=it},label={Text("Tags")})},confirmButton={TextButton(onClick={vm.setTags(m,tagText);editingTags=false}){Text(stringResource(R.string.label_done))}},dismissButton={TextButton(onClick={editingTags=false}){Text(stringResource(R.string.label_cancel))}})
         if (editDate) AlertDialog(
             onDismissRequest = { editDate = false }, title = { Text("Date and time") },
             text = { OutlinedTextField(dateText, { dateText = it }, label = { Text("YYYY-MM-DDTHH:mm") }, singleLine = true) },
@@ -529,7 +529,7 @@ fun ViewerScreen(
                         .onFailure { Toast.makeText(ctx, "Invalid date", Toast.LENGTH_SHORT).show() }
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { editDate = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { editDate = false }) { Text(stringResource(R.string.label_cancel)) } }
         )
     }
     }
@@ -566,7 +566,7 @@ fun ViewerScreen(
                     }
                 }) { Text("Rename") }
             },
-            dismissButton = { TextButton(enabled = !renaming, onClick = { renameTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(enabled = !renaming, onClick = { renameTarget = null }) { Text(stringResource(R.string.label_cancel)) } }
         )
     }
 }
@@ -703,13 +703,13 @@ private fun VideoPage(
         Slider(value=position.toFloat().coerceIn(0f,duration.toFloat()),onValueChange={exo.seekTo(it.toLong());position=it.toLong()},valueRange=0f..duration.toFloat(),modifier=Modifier.padding(horizontal=16.dp))
             Text(com.lumio.gallery.ui.formatDuration(position)+" / "+com.lumio.gallery.ui.formatDuration(duration),color=Color.White, modifier = Modifier.align(Alignment.CenterHorizontally), maxLines = 1)
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
-            IconButton(onClick={if(exo.playWhenReady && exo.playbackState != Player.STATE_ENDED) exo.pause() else { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,"Play/Pause",tint=Color.White)}
-            IconButton(onClick={muted=!muted;exo.volume=if(muted)0f else 1f}){Icon(if(muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,"Mute",tint=Color.White)}
+            IconButton(onClick={if(exo.playWhenReady && exo.playbackState != Player.STATE_ENDED) exo.pause() else { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,stringResource(R.string.label_pause_play),tint=Color.White)}
+            IconButton(onClick={muted=!muted;exo.volume=if(muted)0f else 1f}){Icon(if(muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,stringResource(R.string.label_mute),tint=Color.White)}
             IconButton(onClick = { rotation = (rotation + 90) % 360 }) {
                 Icon(painterResource(R.drawable.symbol_rotate), stringResource(R.string.video_rotate_display), tint = Color.White)
             }
-            IconButton(onClick={loop=!loop;exo.repeatMode=if(loop)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF}){Icon(Icons.Outlined.Repeat,"Loop",tint=if(loop)Color.White else Color.Gray)}
-            IconButton(onClick={val at=exo.currentPosition;scope.launch{try{withContext(Dispatchers.IO){val r=MediaMetadataRetriever();try{r.setDataSource(ctx,item.uri);val b=r.getFrameAtTime(at*1000,MediaMetadataRetriever.OPTION_CLOSEST)?:error("No frame");try{com.lumio.gallery.data.savePhotoCopy(ctx,b,com.lumio.gallery.data.imageFormats.first(),95,"Video_"+System.currentTimeMillis())}finally{b.recycle()}}finally{r.release()}};Toast.makeText(ctx,"Screenshot saved",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(ctx,"Could not capture frame",Toast.LENGTH_SHORT).show()}}}){Icon(Icons.Outlined.CameraAlt,"Screenshot",tint=Color.White)}
+            IconButton(onClick={loop=!loop;exo.repeatMode=if(loop)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF}){Icon(Icons.Outlined.Repeat,stringResource(R.string.label_loop),tint=if(loop)Color.White else Color.Gray)}
+            IconButton(onClick={val at=exo.currentPosition;scope.launch{try{withContext(Dispatchers.IO){val r=MediaMetadataRetriever();try{r.setDataSource(ctx,item.uri);val b=r.getFrameAtTime(at*1000,MediaMetadataRetriever.OPTION_CLOSEST)?:error("No frame");try{com.lumio.gallery.data.savePhotoCopy(ctx,b,com.lumio.gallery.data.imageFormats.first(),95,"Video_"+System.currentTimeMillis())}finally{b.recycle()}}finally{r.release()}};Toast.makeText(ctx,"Screenshot saved",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(ctx,"Could not capture frame",Toast.LENGTH_SHORT).show()}}}){Icon(Icons.Outlined.CameraAlt,stringResource(R.string.label_screenshot),tint=Color.White)}
         }
         }
     }

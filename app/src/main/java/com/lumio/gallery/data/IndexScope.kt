@@ -1,6 +1,5 @@
 package com.lumio.gallery.data
 
-internal const val INDEX_SCOPE_NOTICE = "Smart search covers Camera and Screenshots only"
 internal const val INDEX_FAILURE_LIMIT = 2
 
 internal fun MediaItem.isIndexable(): Boolean = isIndexable(bucketName, relativePath, isVideo)

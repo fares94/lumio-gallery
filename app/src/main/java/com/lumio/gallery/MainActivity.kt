@@ -1,5 +1,6 @@
 package com.lumio.gallery
 
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -23,7 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,17 +78,27 @@ private fun Root() {
         ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun accessMask() = libraryPermissions.foldIndexed(0) { index, mask, permission ->
+        if (ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED)
+            mask or (1 shl index) else mask
+    }
+    var lastAccess by remember { mutableStateOf(accessMask()) }
     var granted by remember { mutableStateOf(hasAccess()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        granted = hasAccess()
-        if (granted) vm.refresh(force = Build.VERSION.SDK_INT >= 34 &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
+    fun refreshAccess() {
+        val access = accessMask()
+        granted = access != 0
+        val changed = access != lastAccess
+        lastAccess = access
+        val partial = Build.VERSION.SDK_INT >= 34 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        if (granted || changed) vm.refresh(force = changed || partial)
+        if (changed || partial || !granted) com.lumio.gallery.widget.WidgetPhotos.clearAndRefresh(ctx)
+        else com.lumio.gallery.widget.WidgetPhotos.refresh(ctx)
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshAccess() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        granted = hasAccess()
+        refreshAccess()
     }
-    LaunchedEffect(granted) { if (granted) vm.refresh(force = Build.VERSION.SDK_INT >= 34 &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED) }
 
     if (granted) {
         GalleryApp(vm)
@@ -101,12 +111,12 @@ private fun Root() {
             Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.height(72.dp))
             Spacer(Modifier.height(16.dp))
             Text(
-                "Lumio needs access to your photos and videos to show your gallery.",
+                stringResource(R.string.label_permission_explanation),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyLarge
             )
             Spacer(Modifier.height(24.dp))
-            Button(onClick = { launcher.launch(libraryPermissions + Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow access") }
+            Button(onClick = { launcher.launch(libraryPermissions + Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text(stringResource(R.string.label_allow_access)) }
         }
     }
 }

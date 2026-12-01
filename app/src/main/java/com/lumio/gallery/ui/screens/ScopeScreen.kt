@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Screenshot
@@ -38,6 +39,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberCoroutineScope
+import com.lumio.gallery.R
 import com.lumio.gallery.data.CreateTools
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,7 +52,6 @@ import com.lumio.gallery.ui.rememberExpandableHeader
 import com.lumio.gallery.ui.HeaderSpec
 import com.lumio.gallery.ui.TabHeader
 import com.lumio.gallery.ui.AlphabeticalMenu
-import com.lumio.gallery.data.INDEX_SCOPE_NOTICE
 import com.lumio.gallery.ui.SelectionBar
 import com.lumio.gallery.ui.SelectionTopBar
 import com.lumio.gallery.ui.scopeItems
@@ -150,9 +151,9 @@ fun ScopeScreen(
     val scrollAlbumHeader = !isTab && !searching && list.isNotEmpty()
     val albumHeader: @Composable () -> Unit = {
         TabHeader(
-            title = album?.name ?: scopeTitle(scope, items),
+            title = album?.name ?: if (isTab) stringResource(R.string.ui_pictures) else scopeTitle(scope, items),
             subtitle = when (scope) {
-                "documents" -> INDEX_SCOPE_NOTICE
+                "documents" -> stringResource(R.string.label_index_scope)
                 "duplicates" -> "Camera and Screenshots only"
                 else -> "${list.size} items"
             },
@@ -229,9 +230,9 @@ fun ScopeScreen(
         }
     }
     coverDialog()
-    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Largest", "Name A–Z", "Name Z–A", "Newest", "Oldest", "Smallest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text("Done")}})
+    if(sortDialog) AlertDialog(onDismissRequest={sortDialog=false},title={Text("Sort album")},text={Column{listOf("Largest", "Name A–Z", "Name Z–A", "Newest", "Oldest", "Smallest").forEach { v->ListItem(headlineContent={Text(v)},leadingContent={RadioButton(order==v,{order=v;sortDialog=false})},modifier=Modifier.clickable{order=v;sortDialog=false}) }}},confirmButton={TextButton(onClick={sortDialog=false}){Text(stringResource(R.string.label_done))}})
     if (creating) ModalBottomSheet(onDismissRequest = { creating = false }) {
-        Text("Create", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
+        Text(stringResource(R.string.label_create), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(20.dp))
         val actions = if (canCreateCollage(chosen)) listOf("Collage", "GIF", "Movie", "PDF")
             else listOf("GIF", "Movie", "PDF")
         actions.forEach { kind -> ListItem(headlineContent = { Text(if(kind=="PDF") "Save as PDF" else kind) }, modifier = Modifier.clickable {
@@ -253,21 +254,21 @@ fun ScopeScreen(
     }, confirmButton = { TextButton(enabled = !busy && chosen.any { !it.isVideo }, onClick = {
         val selection=chosen;val kind=exportKind;busy=true;exportKind="";message="Creating $kind…"
         coroutine.launch { try { withContext(Dispatchers.IO) { CreateTools.create(ctx,selection,kind) }; message="$kind saved to Lumio folder";vm.refresh();exitSelection() } catch(e:Exception){message="Creation failed: ${e.message.orEmpty()}"} finally { busy=false } }
-    }) { Text("Create") } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text("Cancel") } })
+    }) { Text(stringResource(R.string.label_create)) } }, dismissButton = { TextButton(onClick={exportKind=""}) { Text(stringResource(R.string.label_cancel)) } })
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
-        ListItem(headlineContent={Text("Add to album")},modifier=Modifier.clickable{more=false;targetAlbum=true})
+        ListItem(headlineContent={Text(stringResource(R.string.label_add_to_album))},modifier=Modifier.clickable{more=false;targetAlbum=true})
         ListItem(headlineContent={Text("Add to favourites")},modifier=Modifier.clickable{more=false;vm.toggleFav(selected);exitSelection()})
         ListItem(headlineContent={Text("Copy to folder")},modifier=Modifier.clickable{more=false;transferMode="Copy"})
         ListItem(headlineContent={Text("Move to folder")},modifier=Modifier.clickable{more=false;transferMode="Move"})
-        ListItem(headlineContent={Text("Move to private album")},modifier=Modifier.clickable{more=false;confirmPrivate=true})
+        ListItem(headlineContent={Text(stringResource(R.string.label_move_private))},modifier=Modifier.clickable{more=false;confirmPrivate=true})
     }
-    if(transferMode.isNotEmpty())AlertDialog(onDismissRequest={transferMode=""},title={Text(transferMode+" to folder")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){items.filter{it.relativePath.isNotBlank()}.distinctBy{it.relativePath}.sortedWith(compareBy(collator) { it.bucketName }).forEach{a->ListItem(headlineContent={Text(a.bucketName)},supportingContent={Text(a.relativePath)},modifier=Modifier.clickable{val mode=transferMode;val selection=chosen;transferMode="";if(mode=="Move"){transferItems=selection;transferPath=a.relativePath;runCatching{movePermission.launch(IntentSenderRequest.Builder(android.provider.MediaStore.createWriteRequest(ctx.contentResolver,selection.map{it.uri}).intentSender).build())}.onFailure{message="Move permission unavailable"}}else coroutine.launch{busy=true;try{val count=withContext(Dispatchers.IO){selection.count{m->runCatching{com.lumio.gallery.data.writeMedia(ctx,m.name,m.mime,a.relativePath){out->ctx.contentResolver.openInputStream(m.uri)?.use{it.copyTo(out)}?:error("Cannot read file")}}.isSuccess}};message="Copied "+count+" of "+selection.size+" files";vm.refresh()}finally{busy=false}};exitSelection()})}}},confirmButton={TextButton(onClick={transferMode=""}){Text("Cancel")}})
-    if(targetAlbum) AlertDialog(onDismissRequest={targetAlbum=false},title={Text("Add to album")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())) { albums.filter{it.kind=="album"}.sortedWith(compareBy(collator) { it.name }).forEach{a->ListItem(headlineContent={Text(a.name)},modifier=Modifier.clickable{vm.addToAlbum(a.id,chosen.map{it.uri.toString()}.toSet());targetAlbum=false;exitSelection()})};if(albums.none{it.kind=="album"})Text("Create an Album first") }},confirmButton={TextButton(onClick={targetAlbum=false}){Text("Close")}})
+    if(transferMode.isNotEmpty())AlertDialog(onDismissRequest={transferMode=""},title={Text(transferMode+" to folder")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){items.filter{it.relativePath.isNotBlank()}.distinctBy{it.relativePath}.sortedWith(compareBy(collator) { it.bucketName }).forEach{a->ListItem(headlineContent={Text(a.bucketName)},supportingContent={Text(a.relativePath)},modifier=Modifier.clickable{val mode=transferMode;val selection=chosen;transferMode="";if(mode=="Move"){transferItems=selection;transferPath=a.relativePath;runCatching{movePermission.launch(IntentSenderRequest.Builder(android.provider.MediaStore.createWriteRequest(ctx.contentResolver,selection.map{it.uri}).intentSender).build())}.onFailure{message="Move permission unavailable"}}else coroutine.launch{busy=true;try{val count=withContext(Dispatchers.IO){selection.count{m->runCatching{com.lumio.gallery.data.writeMedia(ctx,m.name,m.mime,a.relativePath){out->ctx.contentResolver.openInputStream(m.uri)?.use{it.copyTo(out)}?:error("Cannot read file")}}.isSuccess}};message="Copied "+count+" of "+selection.size+" files";vm.refresh()}finally{busy=false}};exitSelection()})}}},confirmButton={TextButton(onClick={transferMode=""}){Text(stringResource(R.string.label_cancel))}})
+    if(targetAlbum) AlertDialog(onDismissRequest={targetAlbum=false},title={Text(stringResource(R.string.label_add_to_album))},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())) { albums.filter{it.kind=="album"}.sortedWith(compareBy(collator) { it.name }).forEach{a->ListItem(headlineContent={Text(a.name)},modifier=Modifier.clickable{vm.addToAlbum(a.id,chosen.map{it.uri.toString()}.toSet());targetAlbum=false;exitSelection()})};if(albums.none{it.kind=="album"})Text("Create an Album first") }},confirmButton={TextButton(onClick={targetAlbum=false}){Text(stringResource(R.string.label_close))}})
     if (confirmPrivate) AlertDialog(
         onDismissRequest = { confirmPrivate = false }, title = { Text("Move to private album?") },
         text = { Text("Lumio encrypts verified copies before Android asks to remove the originals.") },
-        confirmButton = { TextButton(onClick = { confirmPrivate = false; unlockPrivate = true }) { Text("Continue") } },
-        dismissButton = { TextButton(onClick = { confirmPrivate = false }) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { confirmPrivate = false; unlockPrivate = true }) { Text(stringResource(R.string.label_private_continue)) } },
+        dismissButton = { TextButton(onClick = { confirmPrivate = false }) { Text(stringResource(R.string.label_cancel)) } }
     )
     if (unlockPrivate) VaultUnlockDialog({ unlockPrivate = false }) { vault ->
         unlockPrivate = false
@@ -276,6 +277,7 @@ fun ScopeScreen(
             busy = true
             try {
                 val saved = withContext(Dispatchers.IO) {
+                    com.lumio.gallery.widget.WidgetPhotos.blockPrivateOriginals(ctx, selection)
                     vault.use { session -> selection.filter { runCatching { session.add(it) }.isSuccess } }
                 }
                 if (saved.isEmpty()) {
@@ -291,9 +293,9 @@ fun ScopeScreen(
         }
     }
     if(busy) AlertDialog(onDismissRequest={},title={Text("Working locally")},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
-    if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add items") }, text = {
+    if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text(stringResource(R.string.label_add_items)) }, text = {
         Box(Modifier.fillMaxSize().padding(2.dp)) {
             MediaGrid(items, favs, "album_picker", vm, true, addIds, onClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, onLongClick = { addIds = if (it.id in addIds) addIds - it.id else addIds + it.id }, bottomPadding = 8.dp, onDragSelect = { addIds = it })
         }
-    }, confirmButton = { TextButton(enabled = addIds.isNotEmpty(), onClick = { vm.addToAlbum(scope, items.filter { it.id in addIds }.map { it.uri.toString() }.toSet()); adding = false }) { Text("Add ${addIds.size}") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
+    }, confirmButton = { TextButton(enabled = addIds.isNotEmpty(), onClick = { vm.addToAlbum(scope, items.filter { it.id in addIds }.map { it.uri.toString() }.toSet()); adding = false }) { Text("Add ${addIds.size}") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text(stringResource(R.string.label_cancel)) } })
 }

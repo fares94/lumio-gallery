@@ -86,7 +86,7 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         revision = edits
     }
 
-    fun addFaces(db: SQLiteDatabase, key: String, uri: String, exact: String, faces: List<IndexedFace>) {
+    fun addFaces(db: SQLiteDatabase, key: String, uri: String, exact: String, faces: List<IndexedFace>, matchBetweenPhotos: Boolean = true) {
         // The record and its face rows are saved in the same transaction. Replaying it is a no-op.
         if (db.rawQuery("SELECT 1 FROM faces WHERE media_key=? UNION ALL SELECT 1 FROM pending_faces WHERE media_key=? LIMIT 1",
                 arrayOf(key, key)).use { it.moveToFirst() }) return
@@ -105,7 +105,7 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
             }
         }
         if (faces.isEmpty()) return
-        refreshSamples(db)
+        if (matchBetweenPhotos) refreshSamples(db)
         val prior = mutableListOf<StoredFace>()
         db.rawQuery("""
             SELECT f.id, f.person, f.embedding FROM faces f JOIN records r ON r.k=f.media_key
@@ -123,7 +123,7 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
         val distinct = mutableListOf<IndexedFace>()
         for (face in faces) if (distinct.none { sameDetection(it, face) }) distinct.add(face)
 
-        val representatives = if (prior.isEmpty()) vectors else samples.mapValues { (_, entries) ->
+        val representatives = if (!matchBetweenPhotos) emptyMap() else if (prior.isEmpty()) vectors else samples.mapValues { (_, entries) ->
             entries.filter { it.uri != uri }.map { it.vector }
         }
         val used = mutableSetOf<Long>()
@@ -137,6 +137,13 @@ internal class PeopleMatcher(private val encryption: IndexEncryption) {
                     pending.remove(held)
                     continue
                 }
+            }
+            if (previous == null && !matchBetweenPhotos) {
+                db.insertOrThrow("pending_faces", null, ContentValues().apply {
+                    put("media_key", key)
+                    put("embedding", encode(face))
+                })
+                continue
             }
             val decision = if (previous != null) FaceDecision(previous.person)
                 else decideFaceMatch(face.embedding, representatives, used, allowRepeatedIdentity = true)

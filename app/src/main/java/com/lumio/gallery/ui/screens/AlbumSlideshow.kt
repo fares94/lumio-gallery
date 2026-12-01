@@ -148,19 +148,19 @@ internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long?, onClose: ()
                         val now = SystemClock.elapsedRealtime()
                         if (paused) started = now else spent += now - started
                         paused = !paused
-                    }) { Text(if (paused) "Resume" else "Pause") }
-                    TextButton(onClick = { settings = true }) { Text("Settings") }
-                    TextButton(onClick = onClose) { Text("Close") }
+                    }) { Text(stringResource(if (paused) R.string.label_resume else R.string.label_pause)) }
+                    TextButton(onClick = { settings = true }) { Text(stringResource(R.string.label_settings)) }
+                    TextButton(onClick = onClose) { Text(stringResource(R.string.label_close)) }
                 }
             }
         }
     }
     if (settings) AlertDialog(
         onDismissRequest = { settings = false },
-        title = { Text("Slideshow settings") },
+        title = { Text(stringResource(R.string.label_slideshow_settings)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Transition")
+                Text(stringResource(R.string.label_transition))
                 SlideEffect.entries.forEach { entry ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(effect == entry, onClick = {
@@ -175,6 +175,6 @@ internal fun AlbumSlideshow(photos: List<MediaItem>, startId: Long?, onClose: ()
                     onValueChangeFinished = { prefs.edit().putInt("slideshow_seconds", seconds).apply() })
             }
         },
-        confirmButton = { TextButton(onClick = { settings = false }) { Text("Done") } }
+        confirmButton = { TextButton(onClick = { settings = false }) { Text(stringResource(R.string.label_done)) } }
     )
 }

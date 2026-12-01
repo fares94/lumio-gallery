@@ -46,6 +46,7 @@ import com.lumio.gallery.ui.screens.ShotTypesScreen
 import com.lumio.gallery.ui.screens.TrashScreen
 import com.lumio.gallery.ui.screens.ViewerScreen
 import com.lumio.gallery.ui.screens.SearchScreen
+import com.lumio.gallery.ui.screens.PeopleFilterScreen
 import com.lumio.gallery.ui.screens.PeopleScreen
 import com.lumio.gallery.ui.theme.Appearance
 import com.lumio.gallery.ui.theme.ThemeColor
@@ -140,7 +141,13 @@ fun GalleryApp(vm: GalleryViewModel) {
                         val item = vm.items.value.firstOrNull { it.id == id }
                         if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() }, ::openSlideshow)
                     }
-                    composable("people") {
+                    composable("people") { e ->
+                        CompositionLocalProvider(LocalViewerGrid provides e.id) {
+                            PeopleFilterScreen(vm, { nav.popBackStack() }, { nav.navigate("people-groups") },
+                                { openViewer("displayed:people", it) })
+                        }
+                    }
+                    composable("people-groups") {
                         PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})
                     }
                     composable("person/{personId}", arguments = listOf(navArgument("personId") { type = NavType.LongType })) { e ->

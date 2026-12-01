@@ -389,7 +389,7 @@ fun SelectionTopBar(count: Int, allSelected: Boolean, onToggleAll: () -> Unit, o
             }
         }
         Box(Modifier.weight(1f))
-        TextButton(onClick = onCancel) { Text("Cancel") }
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.label_cancel)) }
     }
 }
 

@@ -1,5 +1,7 @@
 package com.lumio.gallery.ui.screens
 
+import com.lumio.gallery.R
+import androidx.compose.ui.res.stringResource
 import android.view.WindowManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -55,7 +57,7 @@ private fun promptBiometrics(
         })
     val info = BiometricPrompt.PromptInfo.Builder().setTitle("Private album").setAllowedAuthenticators(allowed)
     if (cipher == null) prompt.authenticate(info.build())
-    else prompt.authenticate(info.setNegativeButtonText("Cancel").build(), BiometricPrompt.CryptoObject(cipher))
+    else prompt.authenticate(info.setNegativeButtonText(stringResource(R.string.label_cancel)).build(), BiometricPrompt.CryptoObject(cipher))
 }
 
 @Composable
@@ -118,7 +120,7 @@ internal fun VaultUnlockDialog(onClose: () -> Unit, onUnlocked: (PrivateVault) -
                 }
             }) { Text(if (create) "Set PIN" else "Unlock") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Cancel") } }
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text(stringResource(R.string.label_cancel)) } }
     )
 }
 
@@ -184,7 +186,7 @@ fun PrivateAlbumScreen(onBack: () -> Unit, onChanged: () -> Unit) {
         ScreenHeader("Private album", if (session == null) "Locked" else "${entries.size} encrypted items", onBack)
         if (message.isNotEmpty()) Text(message, Modifier.padding(16.dp))
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (session == null) Button(enabled = !busy, onClick = { unlocking = true }, modifier = Modifier.padding(16.dp)) { Text("Unlock") }
+        if (session == null) Button(enabled = !busy, onClick = { unlocking = true }, modifier = Modifier.padding(16.dp)) { Text(stringResource(R.string.label_private_unlock)) }
         if (hasLegacy && activity != null) TextButton(enabled = !busy, onClick = {
             promptBiometrics(activity, null, {
                 val live = vault
@@ -194,7 +196,7 @@ fun PrivateAlbumScreen(onBack: () -> Unit, onChanged: () -> Unit) {
 
         if (session != null) {
             Row(Modifier.padding(horizontal = 8.dp)) {
-                TextButton(enabled = !busy, onClick = { changePin = true }) { Text("Change PIN") }
+                TextButton(enabled = !busy, onClick = { changePin = true }) { Text(stringResource(R.string.label_private_change_pin)) }
                 TextButton(enabled = !busy && activity != null, onClick = {
                     if (bioEnabled) {
                         runCatching { access.disableBiometrics() }.onSuccess { bioEnabled = false }
@@ -208,7 +210,7 @@ fun PrivateAlbumScreen(onBack: () -> Unit, onChanged: () -> Unit) {
                         } catch (_: Exception) { message = "Fingerprint access unavailable" }
                     }
                 }) { Text(if (bioEnabled) "Disable fingerprint" else "Enable fingerprint") }
-                TextButton(onClick = { lock() }) { Text("Lock") }
+                TextButton(onClick = { lock() }) { Text(stringResource(R.string.label_private_lock)) }
             }
             LazyColumn(contentPadding = PaddingValues(16.dp)) {
                 items(entries, key = { it.id }) { entry ->
@@ -247,9 +249,9 @@ fun PrivateAlbumScreen(onBack: () -> Unit, onChanged: () -> Unit) {
                         catch (_: Exception) { message = "Restore failed; unlock again if needed" }
                         finally { busy = false }
                     }
-                }) { Text("Restore") }
+                }) { Text(stringResource(R.string.label_restore)) }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { selected = null }) { Text("Close") } }
+            dismissButton = { TextButton(enabled = !busy, onClick = { selected = null }) { Text(stringResource(R.string.label_close)) } }
         )
     }
 }
@@ -265,7 +267,7 @@ private fun ChangeVaultPin(access: VaultAccess, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text("Change PIN") },
+        title = { Text(stringResource(R.string.label_private_change_pin)) },
         text = { Column {
             PinField(old, { old = it }, "Current PIN")
             PinField(replacement, { replacement = it }, "New PIN")
@@ -286,6 +288,6 @@ private fun ChangeVaultPin(access: VaultAccess, onClose: () -> Unit) {
                 }
             }) { Text("Save PIN") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Cancel") } }
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text(stringResource(R.string.label_cancel)) } }
     )
 }

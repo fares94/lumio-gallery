@@ -1,5 +1,7 @@
 package com.lumio.gallery.ui.screens
 
+import com.lumio.gallery.R
+import androidx.compose.ui.res.stringResource
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.lumio.gallery.data.MediaItem
-import com.lumio.gallery.data.INDEX_SCOPE_NOTICE
 import com.lumio.gallery.data.IndexActivity
 import com.lumio.gallery.data.IndexWorker
 import com.lumio.gallery.data.isCharging
@@ -73,10 +74,10 @@ fun SearchScreen(vm: GalleryViewModel, onBack: () -> Unit, onOpen: (MediaItem) -
         }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader("Search", INDEX_SCOPE_NOTICE, onBack)
+        ScreenHeader(stringResource(R.string.label_search), stringResource(R.string.label_index_scope), onBack)
         OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("Search photos, documents, people…") },
+            placeholder = { Text(stringResource(R.string.label_search_placeholder)) },
             shape = RoundedCornerShape(28.dp),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Clear") } }
@@ -110,7 +111,7 @@ fun SearchScreen(vm: GalleryViewModel, onBack: () -> Unit, onOpen: (MediaItem) -
         Text("Indexed ${progress.indexed} / ${progress.total} · $state",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         Text("${result.size} results", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(16.dp))
-        if (result.isEmpty()) EmptyState("No matching media") else MediaGrid(
+        if (result.isEmpty()) EmptyState(stringResource(R.string.label_search_empty)) else MediaGrid(
             items = result, favs = favs, prefsKey = "search", vm = vm, selecting = false, selected = emptySet(),
             onClick = { vm.setSearchResults(result); onOpen(it) }, onLongClick = { vm.setSearchResults(result); onOpen(it) }, bottomPadding = 24.dp, viewerAnchors = true
         )

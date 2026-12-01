@@ -66,25 +66,14 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         _localAlbums.value = _localAlbums.value.map { if (it.id == id) it.copy(members = it.members + members) else it }
         albumStore.save(_localAlbums.value)
     }
-    fun setHiddenAlbums(ids: Set<String>) { _hiddenAlbums.value = ids; albumStore.setHidden(ids) }
-    fun setEssentialAlbums(ids: Set<String>) { _essentialAlbums.value = ids; albumStore.setEssentials(ids) }
-    fun albumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> {
-        if(scope=="similar_time") return items.filterNot{it.isVideo}.groupBy{it.bucketId to it.name.substringBeforeLast('.').replace(Regex("\\d+"),"#")}.values.flatMap{group->val ordered=group.sortedBy{it.dateMs};ordered.filterIndexed{i,m->(i>0&&m.dateMs-ordered[i-1].dateMs<=3000)||(i<ordered.lastIndex&&ordered[i+1].dateMs-m.dateMs<=3000)}}.sortedByDescending{it.dateMs}
-        if (scope == "duplicates") return items.filter { it.isIndexable() && records[it.id]?.exactHash?.isNotEmpty() == true }.groupBy { records[it.id]!!.exactHash }.values.flatMap { it.drop(1) }
-        if (scope == "documents") return items.filter {
-            it.isIndexable() && records[it.id]?.text?.let { words -> containsSearchTerms(words, "document") } == true
-        }
-        val album = albums.firstOrNull { it.id == scope } ?: return scopeItems(scope, items, favs)
-        return when (album.kind) {
-            "auto" -> items.filter { matchesSearch(it, records[it.id], album.query, it.id in favs) }
-            "album" -> items.filter { it.uri.toString() in album.members }
-            "group" -> items.filter { item -> album.members.any { member ->
-                val child = albums.firstOrNull { it.id == member }
-                if (child?.kind == "group") false else albumItems(member, listOf(item), favs, records, albums).isNotEmpty()
-            } }
-            else -> emptyList()
-        }
+    fun setHiddenAlbums(ids: Set<String>) {
+        _hiddenAlbums.value = ids
+        albumStore.setHidden(ids)
+        com.lumio.gallery.widget.WidgetPhotos.clearAndRefresh(app)
     }
+    fun setEssentialAlbums(ids: Set<String>) { _essentialAlbums.value = ids; albumStore.setEssentials(ids) }
+    fun albumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> =
+        resolveAlbumItems(scope, items, favs, records, albums)
     val searchIndex = com.lumio.gallery.data.OfflineSearchIndex(app)
     private val _searchResults = MutableStateFlow<List<Long>>(emptyList())
     val searchResults = _searchResults.asStateFlow()
@@ -132,6 +121,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     }
     private val _people = MutableStateFlow<List<Person>>(emptyList())
     val people = _people.asStateFlow()
+    private val _peoplePhotos = MutableStateFlow<List<MediaItem>>(emptyList())
+    val peoplePhotos = _peoplePhotos.asStateFlow()
     private val _suggestionCount = MutableStateFlow(0)
     val suggestionCount = _suggestionCount.asStateFlow()
 
@@ -149,12 +140,15 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         if (items == _items.value) _indexProgress.value = progress
         val records = try { searchIndex.snapshot(items) } catch (_: Exception) { return }
         val tags = try { tagStore.snapshot(items) } catch (_: Exception) { emptyMap() }
-        tagValues.value = tags
         val people = try { searchIndex.people(items) } catch (_: Exception) { return }
         val names = mutableMapOf<Long, MutableSet<String>>()
         for (person in people) if (person.name.isNotBlank()) {
             for (face in person.faces) names.getOrPut(face.item.id) { mutableSetOf() }.add(person.name)
         }
+        val peoplePhotos = try { searchIndex.peoplePhotos(items) } catch (_: Exception) { emptyList() }
+        if (items != _items.value) return
+        tagValues.value = tags
+        _peoplePhotos.value = peoplePhotos
         _people.value = people
         _suggestionCount.value = try { searchIndex.suggestionCount(items) } catch (_: Exception) { 0 }
         _searchRecords.value = items.mapNotNull { item ->
@@ -191,8 +185,12 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         val ids = items.map { it.id }.toSet()
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val trashed = repo.load(true, ids)
-                com.lumio.gallery.data.TrashRetention.record(getApplication<Application>(), trashed, now)
+                try {
+                    val trashed = repo.load(true, ids)
+                    com.lumio.gallery.data.TrashRetention.record(getApplication<Application>(), trashed, now)
+                } catch (_: SecurityException) {
+                    // Media access changed while the Android confirmation was displayed.
+                }
             }
             pendingIds.addAll(ids)
             queueRefresh()
@@ -273,7 +271,13 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
                 indexPhotos(_items.value)
             }
         } catch (_: SecurityException) {
-            // Access may have been revoked while MediaStore was being queried.
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            generation = null
+            _items.value = emptyList()
+            _trash.value = emptyList()
+            _expiredTrash.value = emptyList()
+            _trashDays.value = emptyMap()
+            indexPhotos(emptyList())
         }
     }
 
@@ -305,6 +309,24 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         storageManager?.unregisterStorageVolumeCallback(volumeCallback)
         searchIndex.close()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
+    }
+}
+
+internal fun resolveAlbumItems(scope: String, items: List<MediaItem>, favs: Set<Long>, records: Map<Long, SearchRecord>, albums: List<LocalAlbum>): List<MediaItem> {
+    if(scope=="similar_time") return items.filterNot{it.isVideo}.groupBy{it.bucketId to it.name.substringBeforeLast('.').replace(Regex("\\d+"),"#")}.values.flatMap{group->val ordered=group.sortedBy{it.dateMs};ordered.filterIndexed{i,m->(i>0&&m.dateMs-ordered[i-1].dateMs<=3000)||(i<ordered.lastIndex&&ordered[i+1].dateMs-m.dateMs<=3000)}}.sortedByDescending{it.dateMs}
+    if (scope == "duplicates") return items.filter { it.isIndexable() && records[it.id]?.exactHash?.isNotEmpty() == true }.groupBy { records[it.id]!!.exactHash }.values.flatMap { it.drop(1) }
+    if (scope == "documents") return items.filter {
+        it.isIndexable() && records[it.id]?.text?.let { words -> containsSearchTerms(words, "document") } == true
+    }
+    val album = albums.firstOrNull { it.id == scope } ?: return scopeItems(scope, items, favs)
+    return when (album.kind) {
+        "auto" -> items.filter { matchesSearch(it, records[it.id], album.query, it.id in favs) }
+        "album" -> items.filter { it.uri.toString() in album.members }
+        "group" -> items.filter { item -> album.members.any { member ->
+            val child = albums.firstOrNull { it.id == member }
+            if (child?.kind == "group") false else resolveAlbumItems(member, listOf(item), favs, records, albums).isNotEmpty()
+        } }
+        else -> emptyList()
     }
 }
 
