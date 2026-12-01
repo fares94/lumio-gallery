@@ -2,6 +2,8 @@ package com.lumio.gallery
 
 import androidx.compose.ui.res.stringResource
 import android.Manifest
+import android.content.Intent
+import com.lumio.gallery.widget.WidgetPhotos
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
@@ -42,6 +44,16 @@ import com.lumio.gallery.ui.GalleryViewModel
 import com.lumio.gallery.ui.theme.LumioTheme
 
 class MainActivity : FragmentActivity() {
+    private var widgetRequest by mutableStateOf<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (WidgetPhotos.requestedPhoto(intent) != null) {
+            setIntent(intent)
+            widgetRequest = intent
+        }
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if(event.keyCode==android.view.KeyEvent.KEYCODE_VOLUME_UP && event.action==android.view.KeyEvent.ACTION_DOWN) com.lumio.gallery.ui.screens.VideoPlaybackKeys.unmute?.invoke()
         return super.dispatchKeyEvent(event)
@@ -50,10 +62,14 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         com.lumio.gallery.ui.theme.Appearance.load(this)
+        if (WidgetPhotos.requestedPhoto(intent) != null) widgetRequest = intent
         setContent {
             LumioTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Root()
+                    Root(widgetRequest) {
+                        widgetRequest = null
+                        setIntent(Intent(this@MainActivity, MainActivity::class.java))
+                    }
                 }
             }
         }
@@ -71,7 +87,7 @@ private val libraryPermissions = when {
 }
 
 @Composable
-private fun Root() {
+private fun Root(widgetRequest: Intent?, onWidgetRequestHandled: () -> Unit) {
     val ctx = LocalContext.current
     val vm: GalleryViewModel = viewModel()
     fun hasAccess() = libraryPermissions.any {
@@ -101,7 +117,7 @@ private fun Root() {
     }
 
     if (granted) {
-        GalleryApp(vm)
+        GalleryApp(vm, widgetRequest, onWidgetRequestHandled)
     } else {
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),

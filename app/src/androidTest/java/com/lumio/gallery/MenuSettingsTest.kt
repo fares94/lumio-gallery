@@ -243,7 +243,7 @@ class MenuSettingsTest {
                     } else {
                         Box {
                             Text("Gallery")
-                            MenuPopup(popup, { popup = false }) { screen = it }
+                            MenuPopup(popup, { popup = false }, com.lumio.gallery.ui.NavigationShortcuts.defaults, {}) { screen = it }
                         }
                     }
                 }

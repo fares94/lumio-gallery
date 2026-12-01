@@ -2,6 +2,9 @@ package com.lumio.gallery.widget
 
 import android.Manifest
 import android.app.PendingIntent
+import android.app.KeyguardManager
+import android.content.ContentUris
+import android.net.Uri
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -37,6 +40,41 @@ import kotlinx.coroutines.withContext
 internal data class WidgetConfig(val source: String, val selected: Set<String>, val slideshow: Boolean)
 
 internal object WidgetPhotos {
+    private const val OPEN_PHOTO = "com.lumio.gallery.OPEN_WIDGET_PHOTO"
+    val supportedIntervals = listOf(15, 30, 60)
+
+    fun interval(context: Context): Int = store(context).getInt("slideshow_minutes", 15)
+        .takeIf { it in supportedIntervals } ?: 15
+
+    fun setInterval(context: Context, minutes: Int) {
+        require(minutes in supportedIntervals)
+        store(context).edit().putInt("slideshow_minutes", minutes).apply()
+        refresh(context)
+    }
+
+    fun photoIntent(context: Context, item: MediaItem): Intent =
+        Intent(context, MainActivity::class.java).setAction(OPEN_PHOTO)
+            .setData(Uri.Builder().scheme("lumio").authority("widget-photo").appendPath(key(item)).build())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    fun requestedPhoto(intent: Intent): String? =
+        intent.data?.takeIf { intent.action == OPEN_PHOTO && it.scheme == "lumio" &&
+            it.authority == "widget-photo" }?.pathSegments?.singleOrNull()
+
+    fun resolvePhoto(context: Context, selected: String): MediaItem? {
+        if (!canDisplay(context)) return null
+        val id = runCatching { ContentUris.parseId(Uri.parse(selected.substringBeforeLast('#'))) }.getOrNull()
+            ?: return null
+        return publicPhotos(context, setOf(id)).singleOrNull { key(it) == selected }?.takeIf { item ->
+            runCatching { context.contentResolver.openFileDescriptor(item.uri, "r")?.use { true } == true }
+                .getOrDefault(false)
+        }
+    }
+
+    private fun canDisplay(context: Context): Boolean =
+        context.getSystemService(android.os.UserManager::class.java)?.isUserUnlocked == true &&
+            context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false && hasPhotoAccess(context)
+
     private const val PERIODIC = "lumio-widget-periodic"
     private const val REFRESH = "lumio-widget-refresh"
     private const val CHANGES = "lumio-widget-media-changes"
@@ -69,6 +107,7 @@ internal object WidgetPhotos {
         val editor = store(context).edit()
         for (id in deleted) editor.remove("source_$id").remove("selected_$id").remove("slideshow_$id").remove("last_$id")
         editor.apply()
+        refresh(context)
     }
 
     fun key(item: MediaItem) = "${item.uri}#${item.addedSeconds}"
@@ -82,12 +121,12 @@ internal object WidgetPhotos {
             ) == PackageManager.PERMISSION_GRANTED)
     }
 
-    fun publicPhotos(context: Context): List<MediaItem> {
+    fun publicPhotos(context: Context, ids: Set<Long>? = null): List<MediaItem> {
         if (!hasPhotoAccess(context)) return emptyList()
         val hidden = AlbumStore(context).hidden()
         val blocked = store(context).getStringSet(BLOCKED, emptySet()).orEmpty()
         // Only current, non-trashed MediaStore photos are eligible. Vault files never enter this list.
-        return MediaRepository(context).load(false, photosOnly = true).filter {
+        return MediaRepository(context).load(false, ids, photosOnly = true).filter {
             key(it) !in blocked && "bucket_${it.bucketId}" !in hidden
         }
     }
@@ -111,12 +150,20 @@ internal object WidgetPhotos {
         refresh(context)
     }
 
+    fun periodicRequest(context: Context, slideshow: Boolean): PeriodicWorkRequest {
+        val minutes = (if (slideshow) interval(context) else 60).toLong()
+        return PeriodicWorkRequestBuilder<PhotoWidgetWorker>(minutes, TimeUnit.MINUTES)
+            .setInitialDelay(minutes, TimeUnit.MINUTES)
+            .setInputData(workDataOf("advance" to slideshow)).build()
+    }
+
     fun refresh(context: Context) {
         if (ids(context).isEmpty()) return
         val manager = WorkManager.getInstance(context)
         manager.enqueueUniqueWork(REFRESH, ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<PhotoWidgetWorker>().build())
-        manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<PhotoWidgetWorker>(15, TimeUnit.MINUTES).setInputData(workDataOf("advance" to true)).build())
+        val slideshow = ids(context).any { read(context, it)?.slideshow == true }
+        manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
+            periodicRequest(context, slideshow))
         watchChanges(manager, ExistingWorkPolicy.KEEP)
     }
 
@@ -160,9 +207,8 @@ internal object WidgetPhotos {
                 }
                 if (source in hidden || (source.startsWith("local_") && albums.none { it.id == source })) return emptyList()
                 val album = albums.firstOrNull { it.id == source }
-                val needsSearch = source == "documents" || source == "duplicates" || album?.kind == "auto" ||
-                    (album?.kind == "group" && ("documents" in album.members ||
-                        albums.any { it.id in album.members && it.kind == "auto" }))
+                val needsSearch = source == "duplicates" || album?.kind == "auto" ||
+                    (album?.kind == "group" && albums.any { it.id in album.members && it.kind == "auto" })
                 val records = if (needsSearch) OfflineSearchIndex(context).let { index ->
                     try { index.snapshot(photos) } finally { index.close() }
                 } else emptyMap()
@@ -182,22 +228,25 @@ internal object WidgetPhotos {
         synchronized(privacyLock) {
             if (read(context, id) != config || id !in ids(context, manager)) return
             val hidden = AlbumStore(context).hidden()
-            val allowed = item != null && bitmap != null && hasPhotoAccess(context) &&
+            val allowed = item != null && bitmap != null && canDisplay(context) &&
                 key(item) !in store(context).getStringSet(BLOCKED, emptySet()).orEmpty() &&
-                "bucket_${item.bucketId}" !in hidden && config?.source !in hidden &&
-                ContextCompat.getSystemService(context, android.os.UserManager::class.java)?.isUserUnlocked == true
-            manager.updateAppWidget(id, views(context, id, bitmap.takeIf { allowed }))
+                "bucket_${item.bucketId}" !in hidden && config?.source !in hidden
+            manager.updateAppWidget(id, views(context, id, bitmap.takeIf { allowed }, item.takeIf { allowed }))
             store(context).edit().putString("last_$id", item?.takeIf { allowed }?.let(::key)).apply()
         }
     }
 
-    private fun views(context: Context, id: Int, bitmap: Bitmap?) =
+    private fun views(context: Context, id: Int, bitmap: Bitmap?, item: MediaItem? = null) =
         RemoteViews(context.packageName, R.layout.photo_widget).apply {
             setImageViewBitmap(R.id.widget_image, bitmap)
             setViewVisibility(R.id.widget_image, if (bitmap == null) View.GONE else View.VISIBLE)
             setViewVisibility(R.id.widget_placeholder, if (bitmap == null) View.VISIBLE else View.GONE)
-            val target = if (read(context, id) == null) Intent(context, PhotoWidgetConfiguration::class.java)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) else Intent(context, MainActivity::class.java)
+            val target = when {
+                item != null -> photoIntent(context, item)
+                read(context, id) == null -> Intent(context, PhotoWidgetConfiguration::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                else -> Intent(context, MainActivity::class.java)
+            }
             setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, id, target,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }

@@ -60,7 +60,7 @@ class PhotoShapeTest {
         )?.use { if (it.moveToFirst()) android.content.ContentUris.withAppendedId(collection, it.getLong(0)) else null }
         try {
             val item = MediaItem(811, uri, "$stem.png", 1, false, "image/png", 1, "Lumio", 0, 1, 160, 100, 1)
-            compose.setContent { MaterialTheme { PhotoEditorScreen(viewModel(), item, {}, { saved.set(true) }, { _, _ -> }) } }
+            compose.setContent { MaterialTheme { PhotoEditorScreen(item, {}, { saved.set(true) }) } }
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Photo preview").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Editing tools").performScrollToIndex(7)
             compose.onNodeWithText("Shapes").performClick()

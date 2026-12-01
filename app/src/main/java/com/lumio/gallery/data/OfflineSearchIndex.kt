@@ -33,7 +33,11 @@ object IndexUpdates {
     fun changed() = revision.update { it + 1 }
 }
 
-private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 6) {
+private const val NO_HISTORICAL_FACES =
+    "NOT EXISTS (SELECT 1 FROM faces WHERE media_key=records.k) AND " +
+        "NOT EXISTS (SELECT 1 FROM pending_faces WHERE media_key=records.k)"
+
+private class IndexDb(private val context: Context, private val encryption: IndexEncryption) : SQLiteOpenHelper(context, context.getDatabasePath("lumio_search.db").absolutePath, null, 7) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
@@ -75,6 +79,13 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         trackManualFaceEdits(db)
         createFaceSuggestionTables(db)
         createFailures(db)
+        createPersonPresence(db)
+    }
+
+    private fun createPersonPresence(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE person_presence (
+            media_key TEXT PRIMARY KEY REFERENCES records(k) ON DELETE CASCADE ON UPDATE CASCADE
+        )""".trimIndent())
     }
 
     private fun trackManualFaceEdits(db: SQLiteDatabase) {
@@ -90,6 +101,7 @@ private class IndexDb(private val context: Context, private val encryption: Inde
         if (oldVersion < 4) createFailures(db)
         if (oldVersion < 5) trackManualFaceEdits(db)
         if (oldVersion < 6) createFaceSuggestionTables(db)
+        if (oldVersion < 7) createPersonPresence(db)
     }
 }
 
@@ -199,7 +211,7 @@ class OfflineSearchIndex(private val context: Context) {
         val outsideItems = items.filterNot { it.isIndexable() }
         val database = db.writableDatabase
         val indexed = buildSet {
-            database.rawQuery("SELECT uri FROM records UNION SELECT uri FROM index_failures", null).use {
+            database.rawQuery("SELECT uri FROM records WHERE $NO_HISTORICAL_FACES UNION SELECT uri FROM index_failures", null).use {
                 while (it.moveToNext()) add(it.getString(0))
             }
         }
@@ -215,10 +227,9 @@ class OfflineSearchIndex(private val context: Context) {
             for (part in outside.chunked(200)) {
                 val where = part.joinToString(",", "uri IN (", ")") { "?" }
                 val args = part.toTypedArray()
-                database.delete("records", where, args)
+                database.delete("records", "$where AND $NO_HISTORICAL_FACES", args)
                 database.delete("index_failures", where, args)
             }
-            deleteEmptyPeople(database)
             check(context.getSharedPreferences("lumio_index_cleanup", Context.MODE_PRIVATE)
                 .edit().putBoolean("compacted", false).commit())
             database.setTransactionSuccessful()
@@ -249,7 +260,7 @@ class OfflineSearchIndex(private val context: Context) {
         val words = mutableListOf(old?.text.orEmpty())
         var hash = old?.hash
         var exact = old?.exactHash.orEmpty()
-        var faces = emptyList<IndexedFace>()
+        var personPresent = false
         if (!item.isVideo) {
             if (exact.isEmpty()) try {
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -302,12 +313,9 @@ class OfflineSearchIndex(private val context: Context) {
             try {
                 if (hash == null) hash = visualHash(bitmap)
                 checkCharging()
-                if (!rebuildVisualOnly) faces = models.faces(bitmap)
-                val portrait = if (!rebuildVisualOnly) faces.isNotEmpty() else db.readableDatabase.rawQuery(
-                    "SELECT 1 FROM faces WHERE media_key=? LIMIT 1", arrayOf(currentKey)
-                ).use { it.moveToFirst() }
+                personPresent = models.containsPerson(bitmap)
                 checkCharging()
-                words.add(models.classify(bitmap, portrait))
+                words.add(models.classify(bitmap))
             } finally {
                 bitmap.recycle()
             }
@@ -330,11 +338,8 @@ class OfflineSearchIndex(private val context: Context) {
                 put("smart", 1)
             }
             if (database.update("records", values, "k=?", arrayOf(k)) == 0) database.insertOrThrow("records", null, values)
-            peopleMatcher.addFaces(database, k, uri, exact, faces, matchBetweenPhotos = false)
-            if (exact.isNotEmpty() && database.delete("records", "uri=? AND k!=?", arrayOf(uri, k)) > 0) {
-                deleteEmptyPeople(database)
-                faceEdits.incrementAndGet()
-            }
+            if (personPresent) database.execSQL("INSERT OR IGNORE INTO person_presence(media_key) VALUES (?)", arrayOf(k))
+            if (exact.isNotEmpty()) database.delete("records", "uri=? AND k!=? AND " + NO_HISTORICAL_FACES, arrayOf(uri, k))
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()
@@ -386,12 +391,13 @@ class OfflineSearchIndex(private val context: Context) {
     fun peoplePhotos(items: List<MediaItem>): List<MediaItem> {
         val detected = buildSet {
             db.readableDatabase.rawQuery(
-                """SELECT r.uri FROM records r JOIN faces f ON f.media_key=r.k
-                   UNION SELECT r.uri FROM records r JOIN pending_faces f ON f.media_key=r.k""",
+                """SELECT media_key FROM person_presence
+                   UNION SELECT media_key FROM faces
+                   UNION SELECT media_key FROM pending_faces""",
                 null
             ).use { rows -> while (rows.moveToNext()) add(rows.getString(0)) }
         }
-        return items.filter { it.isIndexable() && uriKey(it) in detected }
+        return items.filter { it.isIndexable() && key(it) in detected }
     }
 
     fun people(items: List<MediaItem>): List<Person> {

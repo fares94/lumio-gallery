@@ -66,7 +66,7 @@ class PhotoEditorToolsTest {
             }
             compose.setContent {
                 CompositionLocalProvider(LocalHapticFeedback provides haptics) {
-                    MaterialTheme { PhotoEditorScreen(viewModel(), item, {}, { saved.set(true) }, { _, _ -> }) }
+                    MaterialTheme { PhotoEditorScreen(item, {}, { saved.set(true) }) }
                 }
             }
             val preview = compose.onNodeWithContentDescription("Photo preview")
@@ -125,7 +125,7 @@ class PhotoEditorToolsTest {
             val item = MediaItem(810, uri, "editor-shape.png", 1, false, "image/png", 1, "Lumio", 0, 1, 120, 60, 1)
             compose.setContent {
                 CompositionLocalProvider(LocalHapticFeedback provides haptics) {
-                    MaterialTheme { PhotoEditorScreen(viewModel(), item, {}, {}, { _, _ -> }) }
+                    MaterialTheme { PhotoEditorScreen(item, {}, {}) }
                 }
             }
             val preview = compose.onNodeWithContentDescription("Photo preview")
@@ -219,7 +219,7 @@ class PhotoEditorToolsTest {
             compose.setContent {
                 MaterialTheme {
                     val vm: GalleryViewModel = viewModel()
-                    if (original.value) PhotoEditorScreen(vm, item, {}, {}, { _, _ -> })
+                    if (original.value) PhotoEditorScreen(item, {}, {})
                 }
             }
             val preview = compose.onNodeWithContentDescription("Photo preview")
@@ -417,7 +417,7 @@ class PhotoEditorToolsTest {
                 MaterialTheme {
                     if (!exited.value) {
                         val vm: GalleryViewModel = viewModel()
-                        PhotoEditorScreen(vm, item, { exited.value = true }, {}, { _, _ -> })
+                        PhotoEditorScreen(item, { exited.value = true }, {})
                     }
                 }
             }
@@ -446,10 +446,9 @@ class PhotoEditorToolsTest {
             undoStroke.assertIsEnabled().performClick().assertIsNotEnabled()
             val clear = compose.onNodeWithText("Clear").performScrollTo()
             clear.performClick()
-            compose.onNodeWithText("Hold the discard button until the progress bar fills.").assertIsDisplayed()
+            compose.onNodeWithText("Your unsaved changes will be lost.").assertIsDisplayed()
             compose.onNodeWithText("Cancel").performClick()
             clear.assertIsEnabled().performClick()
-            compose.onNodeWithText("Discard without holding").performClick()
             compose.onNodeWithText("Discard", substring = false).performClick()
             clear.assertIsNotEnabled()
             compose.onNodeWithText("Whole image").performClick()
@@ -459,7 +458,6 @@ class PhotoEditorToolsTest {
             compose.onNodeWithText("Cancel").performClick()
             preview.assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").performClick()
-            compose.onNodeWithText("Discard without holding").performClick()
             compose.onNodeWithText("Discard", substring = false).performClick()
             compose.runOnIdle { assertTrue(exited.value) }
             val unchanged = readBitmap(context, uri)

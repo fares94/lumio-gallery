@@ -1,6 +1,12 @@
 package com.lumio.gallery.ui
 
 import android.app.Activity
+import android.content.Intent
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.lumio.gallery.widget.WidgetPhotos
+import com.lumio.gallery.R
 import android.net.Uri
 import android.os.SystemClock
 import android.widget.Toast
@@ -16,6 +22,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -47,17 +55,18 @@ import com.lumio.gallery.ui.screens.TrashScreen
 import com.lumio.gallery.ui.screens.ViewerScreen
 import com.lumio.gallery.ui.screens.SearchScreen
 import com.lumio.gallery.ui.screens.PeopleFilterScreen
-import com.lumio.gallery.ui.screens.PeopleScreen
 import com.lumio.gallery.ui.theme.Appearance
 import com.lumio.gallery.ui.theme.ThemeColor
 
-private val TAB_ROUTES = setOf("pictures", "albums", "collections")
+private val GALLERY_TABS = setOf("pictures", "albums", "collections")
+private val SHORTCUT_SCOPES = setOf("videos", "fav", "recent")
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun GalleryApp(vm: GalleryViewModel) {
+fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequestHandled: () -> Unit = {}) {
     val nav = rememberNavController()
     var navHidden by remember { mutableStateOf(false) }
+    var tabSelecting by remember { mutableStateOf(false) }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     var collage by remember { mutableStateOf<List<Uri>?>(null) }
@@ -75,12 +84,42 @@ fun GalleryApp(vm: GalleryViewModel) {
     val tiles = remember { ViewerTiles() }
     var viewer by remember { mutableStateOf<ViewerSession?>(null) }
     val visibleViewer = viewer?.takeIf { it.grid == entry?.id }
-    val overlay = collage != null || slideshow != null || visibleViewer != null
-    val showNav = route in TAB_ROUTES && !navHidden && collage == null && slideshow == null
+    var widgetPhoto by remember { mutableStateOf<MediaItem?>(null) }
+    val overlay = collage != null || slideshow != null || visibleViewer != null || widgetPhoto != null
     val context = LocalContext.current
+    var navigation by remember(context) { mutableStateOf(NavigationShortcuts.load(context)) }
+    val scopeArgument = entry?.arguments?.getString("scope")
+    val destination = if (route == "grid/{scope}" && scopeArgument in SHORTCUT_SCOPES) scopeArgument else route
+    val showNav = (destination in GALLERY_TABS || destination in navigation.tabs) && !navHidden && !overlay
+    LaunchedEffect(destination) { navHidden = false; tabSelecting = false }
+    fun openShortcut(shortcut: String, asTab: Boolean) {
+        val target = if (shortcut in SHORTCUT_SCOPES) "grid/$shortcut" else shortcut
+        nav.navigate(target) {
+            if (asTab || shortcut in GALLERY_TABS) {
+                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                restoreState = shortcut in GALLERY_TABS
+            }
+            launchSingleTop = true
+        }
+    }
+    LaunchedEffect(widgetRequest) {
+        val requested = widgetRequest?.let(WidgetPhotos::requestedPhoto) ?: return@LaunchedEffect
+        val photo = withContext(Dispatchers.IO) {
+            try { WidgetPhotos.resolvePhoto(context, requested) } catch (_: SecurityException) { null }
+        }
+        if (photo != null) {
+            collage = null
+            slideshow = null
+            viewer = null
+            widgetPhoto = photo
+        } else {
+            widgetPhoto = null
+            Toast.makeText(context, R.string.widget_empty, Toast.LENGTH_SHORT).show()
+        }
+        onWidgetRequestHandled()
+    }
     var lastBack by remember(route) { mutableStateOf<Long?>(null) }
     var exitToast by remember { mutableStateOf<Toast?>(null) }
-    var tabSelecting by remember { mutableStateOf(false) }
 
     fun openScope(s: String) { nav.navigate(if (vm.localAlbums.value.firstOrNull { it.id == s }?.kind == "group") "group/$s" else "grid/$s") }
     fun openViewer(scope: String, item: MediaItem) {
@@ -94,7 +133,10 @@ fun GalleryApp(vm: GalleryViewModel) {
             Box(Modifier.fillMaxSize()) {
                 NavHost(
                     navController = nav,
-                    modifier = if (!overlay) Modifier else Modifier.clearAndSetSemantics {},
+                    modifier = Modifier
+                        .then(if (showNav && destination !in GALLERY_TABS && destination !in SHORTCUT_SCOPES)
+                            Modifier.padding(bottom = 84.dp) else Modifier)
+                        .then(if (overlay) Modifier.clearAndSetSemantics {} else Modifier),
                     startDestination = "pictures",
                     enterTransition = { fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) },
                     exitTransition = { fadeOut(tween(150)) },
@@ -139,20 +181,13 @@ fun GalleryApp(vm: GalleryViewModel) {
                     composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                         val id = e.arguments?.getLong("id") ?: 0L
                         val item = vm.items.value.firstOrNull { it.id == id }
-                        if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(vm, item, { nav.popBackStack() }, { vm.refresh() }, ::openSlideshow)
+                        if (item != null) if(item.isVideo) com.lumio.gallery.ui.screens.VideoEditorScreen(item,{nav.popBackStack()},{vm.refresh()}) else com.lumio.gallery.ui.screens.PhotoEditorScreen(item, { nav.popBackStack() }, { vm.refresh() })
                     }
                     composable("people") { e ->
                         CompositionLocalProvider(LocalViewerGrid provides e.id) {
-                            PeopleFilterScreen(vm, { nav.popBackStack() }, { nav.navigate("people-groups") },
+                            PeopleFilterScreen(vm, { nav.popBackStack() },
                                 { openViewer("displayed:people", it) })
                         }
-                    }
-                    composable("people-groups") {
-                        PeopleScreen(vm, null, { nav.popBackStack() }, { nav.navigate("person/$it") }, {})
-                    }
-                    composable("person/{personId}", arguments = listOf(navArgument("personId") { type = NavType.LongType })) { e ->
-                        val id = e.arguments?.getLong("personId")
-                        PeopleScreen(vm, id, { nav.popBackStack() }, {}, { openViewer("displayed:person_$id", it) })
                     }
                     composable("shots") { ShotTypesScreen(vm, { openScope(it) }) { nav.popBackStack() } }
                     composable("trash") { TrashScreen(vm) { nav.popBackStack() } }
@@ -167,20 +202,12 @@ fun GalleryApp(vm: GalleryViewModel) {
                 ) {
                     Box {
                         var menuOpen by remember { mutableStateOf(false) }
-                        val active = if (menuOpen && Appearance.color == ThemeColor.BLACK) "menu" else route
-                        BottomNav(active, onSelect = { destination ->
-                            nav.navigate(destination) {
-                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }, onMenu = { menuOpen = true })
-                        MenuPopup(menuOpen, { menuOpen = false }) { destination ->
-                            when (destination) {
-                                "videos", "fav", "recent" -> openScope(destination)
-                                else -> nav.navigate(destination)
-                            }
-                        }
+                        val active = if (menuOpen && Appearance.color == ThemeColor.BLACK) "menu" else destination
+                        BottomNav(active, onSelect = { openShortcut(it, asTab = true) }, onMenu = { menuOpen = true }, tabs = navigation.tabs)
+                        MenuPopup(menuOpen, { menuOpen = false }, navigation, { updated ->
+                            navigation = updated
+                            updated.save(context)
+                        }) { openShortcut(it, asTab = false) }
                     }
                 }
                 visibleViewer?.let { session ->
@@ -188,12 +215,24 @@ fun GalleryApp(vm: GalleryViewModel) {
                         GalleryViewerOverlay(session, tiles, vm, onEdit = { nav.navigate("edit/${it.id}") }) { viewer = null }
                     }
                 }
+                widgetPhoto?.let { photo ->
+                    androidx.compose.runtime.key(photo.uri) {
+                        ViewerScreen(vm, "widget", photo.id,
+                            onEdit = {
+                                if (vm.items.value.any { item -> item.uri == photo.uri }) {
+                                    widgetPhoto = null
+                                    nav.navigate("edit/${it.id}")
+                                }
+                            },
+                            onBack = { widgetPhoto = null }, standalonePhoto = photo)
+                    }
+                }
                 collage?.let { CollageScreen(it, { collage = null }, { vm.refresh() }) }
                 slideshow?.let { (photos, start) -> AlbumSlideshow(photos, start) { slideshow = null } }
             }
         }
     }
-    BackHandler(route in TAB_ROUTES && !tabSelecting && !overlay) {
+    BackHandler(route in GALLERY_TABS && !tabSelecting && !overlay) {
         val now = SystemClock.elapsedRealtime()
         val previous = lastBack
         exitToast?.cancel()

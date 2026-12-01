@@ -434,16 +434,8 @@ fun SelectionBar(
 
 /* ---------- floating bottom navigation ---------- */
 
-private data class Tab(val route: String, val label: Int, val icon: Int)
-
-private val TABS = listOf(
-    Tab("pictures", R.string.ui_pictures, R.drawable.symbol_pictures),
-    Tab("albums", R.string.ui_albums, R.drawable.symbol_albums),
-    Tab("collections", R.string.ui_collections, R.drawable.symbol_collections)
-)
-
 @Composable
-fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit) {
+fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit, tabs: List<String> = NavigationShortcuts.defaults.tabs) {
     val colors = MaterialTheme.colorScheme
     val monochrome = Appearance.color == ThemeColor.BLACK
     Surface(
@@ -454,21 +446,23 @@ fun BottomNav(current: String?, onSelect: (String) -> Unit, onMenu: () -> Unit) 
         tonalElevation = 6.dp
     ) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            (TABS + Tab("menu", R.string.ui_menu, R.drawable.symbol_menu)).forEach { t ->
-                val sel = current == t.route
+            (tabs + "menu").forEach { route ->
+                val shortcut = if (route == "menu") Shortcut(R.string.ui_menu, R.drawable.symbol_menu)
+                    else shortcuts.getValue(route)
+                val sel = current == route
                 val bg by animateColorAsState(
                     if (!sel) Color.Transparent else if (monochrome) colors.secondary else colors.secondaryContainer,
                     label = "tabBg"
                 )
                 Column(
-                    modifier = Modifier.weight(1f).testTag("bottom-nav-${t.route}").clip(MaterialTheme.shapes.large).background(bg)
-                        .clickable { if (t.route == "menu") onMenu() else onSelect(t.route) }.padding(vertical = 9.dp),
+                    modifier = Modifier.weight(1f).testTag("bottom-nav-${route}").clip(MaterialTheme.shapes.large).background(bg)
+                        .clickable { if (route == "menu") onMenu() else onSelect(route) }.padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val foreground = if (!monochrome) LocalContentColor.current
                         else if (sel) colors.onSecondary else colors.onSurfaceVariant
-                    val label = stringResource(t.label)
-                    Icon(painterResource(t.icon), contentDescription = label, tint = foreground)
+                    val label = stringResource(shortcut.label)
+                    ShortcutIcon(shortcut, label, foreground)
                     Text(
                         label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = if (monochrome) foreground else Color.Unspecified,

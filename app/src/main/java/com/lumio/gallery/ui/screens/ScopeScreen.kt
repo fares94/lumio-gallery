@@ -149,11 +149,14 @@ fun ScopeScreen(
     val (headerExpanded, headerScroll) = rememberExpandableHeader(grid, isTab && !selecting)
     val reachModifier = if (isTab) Modifier.nestedScroll(headerScroll) else Modifier
     val scrollAlbumHeader = !isTab && !searching && list.isNotEmpty()
+    val slideshowLabel = if ((isTab && scope == "all" || scope.startsWith("bucket_") ||
+        album?.kind == "album" || album?.kind == "auto") && list.any { !it.isVideo }) {
+        stringResource(R.string.label_start_slideshow)
+    } else null
     val albumHeader: @Composable () -> Unit = {
         TabHeader(
             title = album?.name ?: if (isTab) stringResource(R.string.ui_pictures) else scopeTitle(scope, items),
             subtitle = when (scope) {
-                "documents" -> stringResource(R.string.label_index_scope)
                 "duplicates" -> "Camera and Screenshots only"
                 else -> "${list.size} items"
             },
@@ -169,7 +172,7 @@ fun ScopeScreen(
                         add("Album settings" to { sortDialog = true })
                         add("Create" to { selecting = true; selected = list.map { it.id }.toSet(); creating = true })
                     }
-                    if (list.any { !it.isVideo }) add("Start slideshow" to { onSlideshow(list.filterNot { it.isVideo }, null) })
+                    if (slideshowLabel != null) add(slideshowLabel to { onSlideshow(list.filterNot { it.isVideo }, null) })
                     add("Select" to { selecting = true })
                     add("Sort" to { sortDialog = true })
                 }

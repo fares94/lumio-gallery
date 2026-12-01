@@ -18,6 +18,11 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
@@ -65,7 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.lumio.gallery.R
 import com.lumio.gallery.data.*
 import com.lumio.gallery.ui.ScreenHeader
-import com.lumio.gallery.ui.GalleryViewModel
+import com.lumio.gallery.ui.HeaderSpec
 import com.lumio.gallery.ui.theme.LumioDimensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,7 +80,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit, onSlideshow: (List<MediaItem>, Long?) -> Unit) {
+fun PhotoEditorScreen(item: MediaItem, onBack: () -> Unit, onSaved: () -> Unit) {
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val prefs = remember(ctx) { Prefs(ctx) }
@@ -123,8 +128,6 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    val gallery by vm.items.collectAsState()
-    val photos = remember(gallery) { gallery.filterNot { it.isVideo } }
     var discardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var savedState by remember { mutableStateOf(PhotoEdit()) }
     fun confirmDiscard(action: () -> Unit) {
@@ -148,7 +151,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         mutableStateOf(PhotoViewport())
     }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
-    val zoomEnabled = (tab == "Draw" || tab == "Blur" || tab == "Shapes") && !busy
+    val acceptsZoom = (tab == "Draw" || tab == "Blur" || tab == "Shapes") && !busy
     val canPeek = !busy && tab != "Draw" && (tab != "Blur" || !brushMode || brushStrength == 0)
     var showingOriginal by remember { mutableStateOf(false) }
     var selectedTextId by remember { mutableStateOf<Long?>(null) }
@@ -263,7 +266,7 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         if (r.resultCode == Activity.RESULT_OK) imageFormats.firstOrNull { it.mime == item.mime }?.let { save(false,it,95,item.name) }
         else message = "Original unchanged"
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+    EditorLayout { settingsHeight ->
         ScreenHeader(stringResource(R.string.photo_edit_title), onBack = { requestBack() }) {
             IconButton(enabled = !busy && source != null, onClick = ::share) {
                 Icon(painterResource(R.drawable.symbol_share), shareTitle)
@@ -307,26 +310,31 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                             }
                         }
                     )
-                    DropdownMenuItem(text = { Text(stringResource(R.string.label_start_slideshow)) }, onClick = { menu = false; onSlideshow(photos.ifEmpty { listOf(item) }, item.id) })
                 }
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
             val b = preview
-            val textRail = if (tab == "Text") 58.dp else 0.dp
+            val textRail = minOf(58.dp, maxWidth * 0.16f)
             if (b != null) {
-                val ratio = b.width.toFloat() / b.height
-                val w = minOf((maxWidth - textRail).coerceAtLeast(0.dp), maxHeight * ratio)
-                val h = w/ratio
+                val original = source ?: b
+                val ratio = if (edit.rotation % 180 == 0) original.width.toFloat() / original.height
+                    else original.height.toFloat() / original.width
+                val fullWidth = minOf((maxWidth - textRail).coerceAtLeast(0.dp), maxHeight * ratio)
+                val fullHeight = fullWidth / ratio
+                val w = fullWidth * if (showingCrop) 1f else (edit.right - edit.left)
+                val h = fullHeight * if (showingCrop) 1f else (edit.bottom - edit.top)
+                val cropX = if (showingCrop) 0.dp else fullWidth * ((edit.left + edit.right) / 2 - .5f)
+                val cropY = if (showingCrop) 0.dp else fullHeight * ((edit.top + edit.bottom) / 2 - .5f)
                 Box(Modifier.fillMaxSize().absolutePadding(left = textRail), contentAlignment = Alignment.Center) {
-                    val gesture = if (zoomEnabled) Modifier.paintOrZoom(tab,
+                    val gesture = if (acceptsZoom) Modifier.paintOrZoom(tab,
                         canPaint = tab == "Draw" || (tab == "Blur" && brushMode && brushStrength > 0),
                         smartInk = tab == "Draw" && !erasing,
                         onShape = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                         current = { viewport }, onViewport = { viewport = it },
                         onDraft = { active = it }, onStroke = { inputStroke(it) }
                     ) else Modifier
-                    Box(Modifier.size(w, h).semantics { contentDescription = "Photo preview" }.clipToBounds()
+                    Box(Modifier.absoluteOffset(x = cropX, y = cropY).size(w, h).semantics { contentDescription = "Photo preview" }.clipToBounds()
                         .onSizeChanged {
                             previewSize = it
                             viewport = viewport.copy(offset = limitZoomOffset(viewport.offset, viewport.scale, it))
@@ -334,12 +342,10 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
                         .then(if (canPeek) Modifier.peekOriginal { showingOriginal = it } else Modifier)
                         .then(gesture)) {
                         Box(Modifier.fillMaxSize().graphicsLayer {
-                            if (zoomEnabled) {
-                                scaleX = viewport.scale
-                                scaleY = viewport.scale
-                                translationX = viewport.offset.x
-                                translationY = viewport.offset.y
-                            }
+                            scaleX = viewport.scale
+                            scaleY = viewport.scale
+                            translationX = viewport.offset.x
+                            translationY = viewport.offset.y
                         }) {
                             if (!showingCrop && (edit.blur.hasEdits || tab == "Blur")) {
                                 val live = active.takeIf { tab == "Blur" && it.isNotEmpty() }
@@ -422,8 +428,8 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
         }
         val tools = listOf(
             Triple("Crop", R.string.photo_crop, R.drawable.symbol_crop),
-            Triple("Resize", R.string.photo_resize, null),
-            Triple("Filters", R.string.photo_filters, null),
+            Triple("Resize", R.string.photo_resize, R.drawable.symbol_resize),
+            Triple("Filters", R.string.photo_filters, R.drawable.symbol_filters),
             Triple("Adjust", R.string.photo_adjust, R.drawable.symbol_adjust),
             Triple("Draw", R.string.photo_draw, R.drawable.symbol_draw),
             Triple("Blur", R.string.photo_blur_tool, R.drawable.symbol_blur),
@@ -437,15 +443,15 @@ fun PhotoEditorScreen(vm: GalleryViewModel, item: MediaItem, onBack: () -> Unit,
             horizontalArrangement = Arrangement.spacedBy(LumioDimensions.Small)
         ) {
             items(tools, key = { it.first }) { (tool, label, icon) ->
-                FilterChip(selected = tab == tool, onClick = { selectTool(tool) }, label = {
-                    Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp))
-                        Text(stringResource(label))
-                    }
-                })
+                EditorToolButton(
+                    label = stringResource(label), icon = icon, selected = tab == tool,
+                    onClick = { selectTool(tool) }
+                )
             }
         }
-        Column(Modifier.fillMaxWidth().heightIn(max=215.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
+        val toolScroll = key(tab) { rememberScrollState() }
+        Column(Modifier.fillMaxWidth().height(settingsHeight).testTag("editor-tool-settings")
+            .verticalScroll(toolScroll).padding(horizontal = LumioDimensions.ScreenPadding)) {
             when(tab) {
                 "Crop" -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -785,5 +791,44 @@ private fun CropOverlay(edit: PhotoEdit, straightening: Boolean, onChange: (Phot
             drawLine(grid, Offset(l, y), Offset(r, y))
         }
         for(x in listOf(l,r))for(y in listOf(t,b))drawCircle(Color.White,5.dp.toPx(),Offset(x,y))
+    }
+}
+
+
+@Composable
+private fun EditorLayout(content: @Composable ColumnScope.(Dp) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+        val toolHeight = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() * 2 } +
+            LumioDimensions.Icon + LumioDimensions.Small * 2 + 4.dp
+        val available = maxHeight - HeaderSpec.Height - LumioDimensions.TouchTarget - toolHeight
+        val settingsHeight = minOf(215.dp, maxHeight * 0.32f, (available - 32.dp).coerceAtLeast(48.dp))
+        Column(Modifier.fillMaxSize()) { content(settingsHeight) }
+    }
+}
+
+@Composable
+private fun EditorToolButton(label: String, icon: Int, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography.labelMedium
+    val labelHeight = with(LocalDensity.current) { typography.lineHeight.toDp() * 2 }
+    val width = maxOf(80.dp, labelHeight + 24.dp)
+    Surface(
+        modifier = Modifier.width(width).testTag("editor-tool-$icon")
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        shape = MaterialTheme.shapes.small,
+        color = if (selected) colors.secondaryContainer else colors.surfaceContainer,
+        contentColor = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
+    ) {
+        Column(
+            Modifier.padding(horizontal = LumioDimensions.Small, vertical = LumioDimensions.Small),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(painterResource(icon), null, Modifier.size(LumioDimensions.Icon))
+            Box(Modifier.height(labelHeight), contentAlignment = Alignment.Center) {
+                Text(label, style = typography, textAlign = TextAlign.Center,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

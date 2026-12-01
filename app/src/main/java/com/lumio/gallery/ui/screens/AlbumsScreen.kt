@@ -285,16 +285,13 @@ fun CollectionsScreen(vm: GalleryViewModel, onSearch: () -> Unit, onPeople: () -
     val items by vm.items.collectAsState()
     val favs by vm.favs.collectAsState()
     val people by vm.peoplePhotos.collectAsState()
-    val records by vm.searchRecords.collectAsState()
     val covers by vm.albumCovers.collectAsState()
-    val entries = remember(items, favs, people, records, covers) {
-        val documents = vm.albumItems("documents", items, favs, records, emptyList())
+    val entries = remember(items, favs, people, covers) {
         listOf("screenshots" to "Screenshots", "videos" to "Videos", "fav" to "Favourites", "gif" to "GIFs", "pano" to "Panoramas")
             .map { (s, n) ->
                 val l = scopeItems(s, items, favs)
                 AlbumEntry(s, n, l.size, l.firstOrNull(), customCover = covers.coverFor(s, l))
             }.filter { it.count > 0 } + listOf(
-                AlbumEntry("documents", "Documents", documents.size, documents.firstOrNull(), customCover = covers.coverFor("documents", documents)),
                 AlbumEntry("people", "People", people.size, people.firstOrNull())
             )
     }

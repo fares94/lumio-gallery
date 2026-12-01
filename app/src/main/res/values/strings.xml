@@ -105,9 +105,6 @@
     <string name="photo_text_tool">Text</string>
     <string name="photo_tools">Editing tools</string>
     <string name="discard_title">Discard changes?</string>
-    <string name="discard_instruction">Hold the discard button until the progress bar fills.</string>
-    <string name="discard_hold">Hold to discard</string>
-    <string name="discard_alternative">Discard without holding</string>
     <string name="discard_confirm">Discard</string>
     <string name="discard_cancel">Cancel</string>
     <string name="video_rotate_display">Rotate video display</string>
@@ -195,4 +192,15 @@
     <string name="label_undo_stroke">Undo stroke</string>
     <string name="label_vivid">Vivid</string>
     <string name="label_wallpaper">Set as wallpaper</string>
+    <string name="discard_message">Your unsaved changes will be lost.</string>
+    <string name="widget_settings">Widgets</string>
+    <string name="widget_interval_limit">Slideshow interval. Android schedules updates from 15 minutes, and may update later.</string>
+    <string name="widget_one_minute">1 minute</string>
+    <string name="widget_minutes">%1$d minutes</string>
+    <string name="widget_one_hour">1 hour</string>
+    <string name="nav_move_earlier">Move earlier</string>
+    <string name="nav_move_later">Move later</string>
+    <string name="nav_swap">Swap with %1$s</string>
+    <string name="nav_customize_hint">Drag to reorder, or tap a shortcut to move or swap it.</string>
+    <string name="nav_reset">Reset to default</string>
 </resources>

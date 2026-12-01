@@ -142,7 +142,8 @@ fun ViewerScreen(
     thumbnail: (MediaItem) -> Bitmap? = { null },
     onMediaChanged: (MediaItem) -> Unit = {},
     onDismissDrag: ((Float, Float) -> Unit)? = null,
-    onDismissCancelled: () -> Unit = {}
+    onDismissCancelled: () -> Unit = {},
+    standalonePhoto: MediaItem? = null
 ) {
     val ctx = LocalContext.current
     val items by vm.items.collectAsState()
@@ -153,7 +154,8 @@ fun ViewerScreen(
     val source = scope.removePrefix("displayed:")
     val displayed = remember(scope) { vm.displayedItems(source) }
     val sourceIds = if (scope == "search") searchResults.takeIf { it.isNotEmpty() } else displayed
-    val list = remember(items, scope, sourceIds, favs, albums, records) {
+    val list = remember(items, scope, sourceIds, favs, albums, records, standalonePhoto) {
+        if (standalonePhoto != null) return@remember listOf(standalonePhoto)
         val byId = items.associateBy { it.id }
         val candidates = sourceIds?.mapNotNull(byId::get)
             ?: vm.albumItems(if (source == "search") "all" else source, items, favs, records, albums)

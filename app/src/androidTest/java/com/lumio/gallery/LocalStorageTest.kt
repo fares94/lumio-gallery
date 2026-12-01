@@ -78,7 +78,19 @@ class LocalStorageTest {
             assertEquals(40L, person.id)
             assertEquals("Fixture name", person.name)
             assertEquals(600, person.faces.size)
+            assertEquals(items.take(600), index.peoplePhotos(items))
             assertEquals(4000, index.pending(items).size)
+        }
+        val detected = items.last()
+        val presenceKey = com.lumio.gallery.data.IndexEncryption(context).lookup(
+            "item", "v3:${detected.uri}:${detected.dateMs}:${detected.size}:${detected.modifiedSeconds}"
+        )
+        SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+            database.execSQL("INSERT INTO person_presence(media_key) VALUES (?)", arrayOf(presenceKey))
+        }
+        OfflineSearchIndex(context).useIndex { index ->
+            assertEquals(listOf(detected), index.peoplePhotos(listOf(detected)))
+            assertTrue(index.people(listOf(detected)).isEmpty())
         }
         val moved = items.first().copy(bucketName = "Download", relativePath = "Download/")
         val updated = listOf(moved) + items.drop(1)
@@ -98,7 +110,7 @@ class LocalStorageTest {
         SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { database ->
             database.rawQuery("SELECT count(*) FROM records", null).use {
                 assertTrue(it.moveToFirst())
-                assertEquals(3999, it.getInt(0))
+                assertEquals(4000, it.getInt(0))
             }
         }
         assertFalse(previousOcr.exists())

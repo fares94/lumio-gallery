@@ -113,9 +113,6 @@
     <string name="photo_text_tool">نص</string>
     <string name="photo_tools">أدوات التعديل</string>
     <string name="discard_title">تجاهل التعديلات؟</string>
-    <string name="discard_instruction">اضغط مطوّلًا على زر التجاهل حتى يكتمل شريط التقدم.</string>
-    <string name="discard_hold">اضغط مطوّلًا للتجاهل</string>
-    <string name="discard_alternative">تجاهل بدون ضغط مطوّل</string>
     <string name="discard_confirm">تجاهل</string>
     <string name="discard_cancel">إلغاء</string>
     <string name="video_rotate_display">تدوير عرض الفيديو</string>
@@ -203,4 +200,15 @@
     <string name="label_undo_stroke">تراجع عن الضربة</string>
     <string name="label_vivid">زاهية</string>
     <string name="label_wallpaper">تعيين كخلفية</string>
+    <string name="discard_message">راح تفقد التعديلات اللي ما حفظتها.</string>
+    <string name="widget_settings">أدوات الشاشة الرئيسية</string>
+    <string name="widget_interval_limit">مدة عرض الشرائح. يجدول Android التحديثات من ١٥ دقيقة وقد يتأخر التحديث.</string>
+    <string name="widget_one_minute">دقيقة واحدة</string>
+    <string name="widget_minutes">%1$d دقيقة</string>
+    <string name="widget_one_hour">ساعة واحدة</string>
+    <string name="nav_move_earlier">نقل للأمام</string>
+    <string name="nav_move_later">نقل للخلف</string>
+    <string name="nav_swap">تبديل مع %1$s</string>
+    <string name="nav_customize_hint">اسحب لتغيير الترتيب، أو اضغط على الاختصار لنقله أو تبديله.</string>
+    <string name="nav_reset">استعادة الترتيب الأصلي</string>
 </resources>

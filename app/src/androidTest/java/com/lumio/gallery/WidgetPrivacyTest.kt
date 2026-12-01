@@ -35,12 +35,19 @@ class WidgetPrivacyTest {
             fun candidates() = WidgetPhotos.candidates(context, config, WidgetPhotos.publicPhotos(context)).map { it.uri }.toSet()
 
             assertEquals(setOf(privateItem.uri, deletedItem.uri), candidates())
+            val privateRequest = checkNotNull(WidgetPhotos.requestedPhoto(WidgetPhotos.photoIntent(context, privateItem)))
+            val removedRequest = checkNotNull(WidgetPhotos.requestedPhoto(WidgetPhotos.photoIntent(context, deletedItem)))
+            assertNotEquals(privateRequest, removedRequest)
+            assertEquals(privateItem.uri, WidgetPhotos.resolvePhoto(context, privateRequest)?.uri)
+            assertEquals(deletedItem.uri, WidgetPhotos.resolvePhoto(context, removedRequest)?.uri)
             WidgetPhotos.blockPrivateOriginals(context, listOf(privateItem))
             assertEquals(setOf(deletedItem.uri), candidates())
+            assertNull(WidgetPhotos.resolvePhoto(context, privateRequest))
 
             assertEquals(1, resolver.delete(toDelete, null, null))
             fixtures.remove(toDelete)
             assertTrue(candidates().isEmpty())
+            assertNull(WidgetPhotos.resolvePhoto(context, removedRequest))
         } finally {
             fixtures.forEach { resolver.delete(it, null, null) }
         }

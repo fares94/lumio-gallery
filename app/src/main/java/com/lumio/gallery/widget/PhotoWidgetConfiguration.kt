@@ -104,7 +104,6 @@ private fun WidgetSettings(initial: WidgetConfig?, onBack: () -> Unit, onSave: (
         "screenshots" to stringResource(R.string.widget_screenshots),
         "gif" to stringResource(R.string.widget_gifs),
         "pano" to stringResource(R.string.widget_panoramas),
-        "documents" to stringResource(R.string.widget_documents),
         "people" to stringResource(R.string.people_filter)
     )
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
