@@ -11,8 +11,9 @@ android {
         applicationId = "com.lumio.gallery"
         minSdk = 30
         targetSdk = 35
-        versionCode = 26
-        versionName = "0.7.6.5"
+        versionCode = 27
+        versionName = "1.0.0"
+        resourceConfigurations += listOf("en", "ar")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

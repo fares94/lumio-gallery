@@ -60,8 +60,8 @@ open_settings() {
 adb install -g previous/app-release.apk
 adb shell am start -W -n com.lumio.gallery/.MainActivity
 baseline=$(adb shell dumpsys package com.lumio.gallery)
-grep -F 'versionName=0.7.6.4' <<<"$baseline"
-grep -F 'versionCode=25 ' <<<"$baseline"
+grep -F "versionName=${BASELINE_VERSION:-0.7.6.4}" <<<"$baseline"
+grep -F "versionCode=${BASELINE_CODE:-25} " <<<"$baseline"
 open_settings
 test "$(read_setting 'Start videos muted' checked)" = true
 tap_setting 'Start videos muted'
@@ -77,8 +77,8 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   adb install -r current/app-release.apk
   adb shell am start -W -n com.lumio.gallery/.MainActivity
   upgraded=$(adb shell dumpsys package com.lumio.gallery)
-  grep -F 'versionName=0.7.6.5' <<<"$upgraded"
-  grep -F 'versionCode=26 ' <<<"$upgraded"
+  grep -F "versionName=${VERSION_NAME:-0.7.6.5}" <<<"$upgraded"
+  grep -F "versionCode=${VERSION_CODE:-26} " <<<"$upgraded"
   test "$before" = "$(data_identity "$upgraded")"
   sleep 5
   adb shell pidof com.lumio.gallery
