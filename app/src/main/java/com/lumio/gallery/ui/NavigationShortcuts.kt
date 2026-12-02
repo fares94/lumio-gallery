@@ -3,6 +3,7 @@ package com.lumio.gallery.ui
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -21,7 +22,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import com.lumio.gallery.R
 
-internal data class Shortcut(val label: Int, val symbol: Int? = null, val icon: ImageVector? = null)
+internal data class Shortcut(
+    val label: Int, val symbol: Int? = null, val icon: ImageVector? = null, val tabLabel: Int = label
+)
+
+internal const val BACKUP_ROUTE = "backup"
 
 internal val shortcuts = linkedMapOf(
     "pictures" to Shortcut(R.string.ui_pictures, R.drawable.symbol_pictures),
@@ -29,6 +34,7 @@ internal val shortcuts = linkedMapOf(
     "collections" to Shortcut(R.string.ui_collections, R.drawable.symbol_collections),
     "videos" to Shortcut(R.string.menu_videos, icon = Icons.Outlined.Videocam),
     "fav" to Shortcut(R.string.menu_favourites, icon = Icons.Outlined.FavoriteBorder),
+    BACKUP_ROUTE to Shortcut(R.string.backup_to_usb, icon = Icons.Rounded.Usb, tabLabel = R.string.backup_settings),
     "recent" to Shortcut(R.string.menu_recent, icon = Icons.Outlined.Schedule),
     "shots" to Shortcut(R.string.menu_shot_types, icon = Icons.Outlined.Category),
     "private" to Shortcut(R.string.menu_private_album, icon = Icons.Outlined.Lock),

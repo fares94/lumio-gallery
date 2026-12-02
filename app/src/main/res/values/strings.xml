@@ -220,7 +220,7 @@
     <string name="pip">Picture-in-Picture</string>
     <string name="pip_unavailable">Picture-in-Picture is unavailable</string>
     <string name="video_timeline">Video thumbnail timeline</string>
-    <string name="nav_edit_layout">Edit layout</string>
+    <string name="nav_edit_layout">Edit navigation bar</string>
     <string name="nav_tab_count">Bottom tabs</string>
     <string name="nav_tab_number">%1$d</string>
 </resources>

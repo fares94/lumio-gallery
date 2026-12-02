@@ -174,7 +174,7 @@ class TargetedFixesTest {
                 compose.runOnIdle { check(actions.single { it.label == "Move to $destination" }.action()) }
             }
             compose.onNodeWithText("Reset to default").assertDoesNotExist()
-            compose.onNodeWithText("Edit layout").performClick()
+            compose.onNodeWithText("Edit navigation bar").performClick()
             compose.onNodeWithTag("navigation-tab-count-2").performClick().assertIsSelected()
             assertEquals(2, NavigationShortcuts.load(context).tabs.size)
             compose.onNodeWithTag("navigation-tab-count-4").performClick().assertIsSelected()
@@ -183,14 +183,18 @@ class TargetedFixesTest {
             move("Videos", "Favourites")
             assertEquals("videos", NavigationShortcuts.load(context).menu[1])
             move("Videos", "Pictures")
+            val rearranged = NavigationShortcuts.load(context)
+            assertEquals(listOf("videos", "albums", "collections"), rearranged.tabs)
+            assertEquals("pictures", rearranged.menu[1])
+            move("Backup to USB device", "Videos")
             val saved = NavigationShortcuts.load(context)
-            assertEquals(listOf("videos", "albums", "collections"), saved.tabs)
-            assertEquals("pictures", saved.menu[1])
+            assertEquals(listOf("backup", "albums", "collections"), saved.tabs)
+            assertFalse("backup" in saved.menu)
             assertEquals(saved.tabs.size + saved.menu.size, (saved.tabs + saved.menu).toSet().size)
             compose.onNodeWithText("Done").performClick()
-            compose.onNodeWithText("Edit layout").assertExists()
+            compose.onNodeWithText("Edit navigation bar").assertExists()
             compose.onNodeWithText("Reset to default").assertDoesNotExist()
-            compose.onNodeWithText("Edit layout").performClick()
+            compose.onNodeWithText("Edit navigation bar").performClick()
             compose.onNodeWithText("Reset to default").performClick()
             compose.onNodeWithText("Reset layout?").assertExists()
             compose.onNodeWithText("Cancel").performClick()
@@ -199,6 +203,55 @@ class TargetedFixesTest {
             compose.onNodeWithText("Reset").performClick()
             assertEquals(NavigationShortcuts.defaults, NavigationShortcuts.load(context))
         } finally { previous.save(context) }
+    }
+
+    @Test fun existingNavigationPreferencesKeepTheirOrderWhenBackupIsAdded() {
+        val previous = NavigationShortcuts.load(context)
+        val legacy = NavigationShortcuts(
+            tabs = listOf("videos", "pictures"),
+            menu = listOf("collections", "albums", "fav", "recent", "shots", "private", "trash",
+                "settings", "studio", "find-duplicates", "memories")
+        )
+        try {
+            legacy.save(context)
+            assertEquals(legacy.copy(menu = legacy.menu + "backup"), NavigationShortcuts.load(context))
+        } finally {
+            previous.save(context)
+        }
+    }
+
+    @Test fun savedBackupTabOpensBackupAndKeepsMenuAvailableInRtl() {
+        val previous = NavigationShortcuts.load(context)
+        try {
+            val defaults = NavigationShortcuts.defaults
+            defaults.drop("backup", "albums").save(context)
+            val backupPreferences = context.getSharedPreferences("backup", android.content.Context.MODE_PRIVATE)
+            val previousBackupPreferences = backupPreferences.all
+            val arabic = context.createConfigurationContext(
+                android.content.res.Configuration(context.resources.configuration).apply {
+                    setLocale(java.util.Locale.forLanguageTag("ar"))
+                }
+            )
+            assertEquals("تعديل شريط التنقل", arabic.getString(R.string.nav_edit_layout))
+            compose.setContent {
+                com.lumio.gallery.ui.theme.LumioTheme {
+                    CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
+                    ) {
+                        val gallery: com.lumio.gallery.ui.GalleryViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+                        com.lumio.gallery.ui.GalleryApp(gallery)
+                    }
+                }
+            }
+            compose.onNodeWithTag("bottom-nav-backup").performClick()
+            compose.onNodeWithText("Camera Backup").assertIsDisplayed()
+            compose.onNodeWithTag("bottom-nav-menu").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.onNodeWithTag("bottom-nav-backup").assertIsDisplayed()
+            assertEquals(previousBackupPreferences, backupPreferences.all)
+        } finally {
+            previous.save(context)
+        }
     }
 
     @Test fun collectionsKeepPeopleAndRemoveDocuments() {

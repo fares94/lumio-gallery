@@ -228,7 +228,7 @@
     <string name="pip">صورة داخل صورة</string>
     <string name="pip_unavailable">صورة داخل صورة غير متاحة</string>
     <string name="video_timeline">شريط الصور المصغّرة للفيديو</string>
-    <string name="nav_edit_layout">تعديل الترتيب</string>
+    <string name="nav_edit_layout">تعديل شريط التنقل</string>
     <string name="nav_tab_count">علامات التنقّل السفلية</string>
     <string name="nav_tab_number">%1$d</string>
 </resources>

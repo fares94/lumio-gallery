@@ -59,8 +59,6 @@ import com.lumio.gallery.ui.screens.PeopleFilterScreen
 import com.lumio.gallery.ui.theme.Appearance
 import com.lumio.gallery.ui.theme.ThemeColor
 
-private const val BACKUP_ROUTE = "backup"
-
 private val GALLERY_TABS = setOf("pictures", "albums", "collections")
 private val SHORTCUT_SCOPES = setOf("videos", "fav", "recent")
 
@@ -160,7 +158,7 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
                 ) {
                     composable("pictures") { e ->
                         CompositionLocalProvider(LocalViewerGrid provides e.id) {
-                            ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it) }, onSearch = { nav.navigate("search") }, onBackup = { nav.navigate(BACKUP_ROUTE) }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
+                            ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
                         }
                     }
                     composable(BACKUP_ROUTE) {

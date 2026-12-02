@@ -469,7 +469,7 @@ internal fun BottomNav(
                 ) {
                     val foreground = if (!monochrome) LocalContentColor.current
                         else if (sel) colors.onSecondary else colors.onSurfaceVariant
-                    val label = stringResource(shortcut.label)
+                    val label = stringResource(shortcut.tabLabel)
                     ShortcutIcon(shortcut, label, foreground)
                     Text(
                         label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
