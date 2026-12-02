@@ -54,8 +54,14 @@ class MainActivity : FragmentActivity() {
 
     private var widgetRequest by mutableStateOf<Intent?>(null)
 
+    private var backupRequest by mutableStateOf<Intent?>(null)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == com.lumio.gallery.backup.ACTION_OPEN_BACKUP) {
+            setIntent(intent)
+            backupRequest = intent
+        }
         if (WidgetPhotos.requestedPhoto(intent) != null) {
             setIntent(intent)
             widgetRequest = intent
@@ -72,11 +78,15 @@ class MainActivity : FragmentActivity() {
         window.decorView.isHapticFeedbackEnabled = false
         com.lumio.gallery.ui.theme.Appearance.load(this)
         if (WidgetPhotos.requestedPhoto(intent) != null) widgetRequest = intent
+        if (intent.action == com.lumio.gallery.backup.ACTION_OPEN_BACKUP) backupRequest = intent
         setContent {
             LumioTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Root(widgetRequest) {
+                    Root(widgetRequest, {
                         widgetRequest = null
+                        setIntent(Intent(this@MainActivity, MainActivity::class.java))
+                    }, backupRequest) {
+                        backupRequest = null
                         setIntent(Intent(this@MainActivity, MainActivity::class.java))
                     }
                 }
@@ -96,7 +106,7 @@ private val libraryPermissions = when {
 }
 
 @Composable
-private fun Root(widgetRequest: Intent?, onWidgetRequestHandled: () -> Unit) {
+private fun Root(widgetRequest: Intent?, onWidgetRequestHandled: () -> Unit, backupRequest: Intent?, onBackupRequestHandled: () -> Unit) {
     val ctx = LocalContext.current
     val vm: GalleryViewModel = viewModel()
     fun hasAccess() = libraryPermissions.any {
@@ -126,7 +136,7 @@ private fun Root(widgetRequest: Intent?, onWidgetRequestHandled: () -> Unit) {
     }
 
     if (granted) {
-        GalleryApp(vm, widgetRequest, onWidgetRequestHandled)
+        GalleryApp(vm, widgetRequest, onWidgetRequestHandled, backupRequest, onBackupRequestHandled)
     } else {
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),

@@ -102,15 +102,11 @@ internal fun MenuPopup(
     onDestination: (String) -> Unit
 ) {
     if (!expanded) return
+    var confirmReset by remember { mutableStateOf(false) }
     val width = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(1, 360).dp
     Surface(Modifier.width(width), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
         Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .62f).dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { drag.editing = !drag.editing }) {
-                    Text(stringResource(if (drag.editing) R.string.label_done else R.string.nav_edit_layout))
-                }
-            }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
                 if (drag.editing) {
                     Text(stringResource(R.string.nav_customize_hint), Modifier.padding(horizontal = 12.dp),
@@ -159,8 +155,31 @@ internal fun MenuPopup(
                     }
                 }
             }
-            TextButton(onClick = { onChange(NavigationShortcuts.defaults) }) { Text(stringResource(R.string.nav_reset)) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                if (drag.editing) {
+                    TextButton(onClick = { confirmReset = true }) { Text(stringResource(R.string.nav_reset)) }
+                }
+                TextButton(onClick = { drag.editing = !drag.editing }) {
+                    Text(stringResource(if (drag.editing) R.string.label_done else R.string.nav_edit_layout))
+                }
+            }
         }
+    }
+    if (confirmReset && drag.editing) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.nav_reset_title)) },
+            text = { Text(stringResource(R.string.nav_reset_message)) },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.label_cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onChange(NavigationShortcuts.defaults)
+                    confirmReset = false
+                }) { Text(stringResource(R.string.nav_reset_confirm)) }
+            }
+        )
     }
 }
 

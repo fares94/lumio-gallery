@@ -59,12 +59,14 @@ import com.lumio.gallery.ui.screens.PeopleFilterScreen
 import com.lumio.gallery.ui.theme.Appearance
 import com.lumio.gallery.ui.theme.ThemeColor
 
+private const val BACKUP_ROUTE = "backup"
+
 private val GALLERY_TABS = setOf("pictures", "albums", "collections")
 private val SHORTCUT_SCOPES = setOf("videos", "fav", "recent")
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequestHandled: () -> Unit = {}) {
+fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequestHandled: () -> Unit = {}, backupRequest: Intent? = null, onBackupRequestHandled: () -> Unit = {}) {
     val nav = rememberNavController()
     var navHidden by remember { mutableStateOf(false) }
     var tabSelecting by remember { mutableStateOf(false) }
@@ -103,6 +105,16 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
                 restoreState = shortcut in GALLERY_TABS
             }
             launchSingleTop = true
+        }
+    }
+    LaunchedEffect(backupRequest, entry != null) {
+        if (backupRequest != null && entry != null) {
+            collage = null
+            slideshow = null
+            viewer = null
+            widgetPhoto = null
+            nav.navigate(BACKUP_ROUTE) { launchSingleTop = true }
+            onBackupRequestHandled()
         }
     }
     LaunchedEffect(widgetRequest) {
@@ -148,8 +160,11 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
                 ) {
                     composable("pictures") { e ->
                         CompositionLocalProvider(LocalViewerGrid provides e.id) {
-                            ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it) }, onSearch = { nav.navigate("search") }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
+                            ScopeScreen(vm, "all", true, { navHidden = it }, {}, { openViewer("displayed:all", it) }, onSearch = { nav.navigate("search") }, onBackup = { nav.navigate(BACKUP_ROUTE) }, onSelectionChange = { tabSelecting = it }, onCollage = ::openCollage, onSlideshow = ::openSlideshow)
                         }
+                    }
+                    composable(BACKUP_ROUTE) {
+                        com.lumio.gallery.backup.BackupScreen { nav.popBackStack() }
                     }
                     composable("albums") { AlbumsScreen(vm, { nav.navigate("search") }, { tabSelecting = it }) { openScope(it) } }
                     composable("collections") { CollectionsScreen(vm, { nav.navigate("search") }, { nav.navigate("people") }) { openScope(it) } }

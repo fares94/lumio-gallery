@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.Icon
@@ -70,7 +71,8 @@ fun ScopeScreen(
     onSearch: () -> Unit = {},
     onSelectionChange: (Boolean) -> Unit = {},
     onCollage: (List<Uri>) -> Unit,
-    onSlideshow: (List<MediaItem>, Long?) -> Unit
+    onSlideshow: (List<MediaItem>, Long?) -> Unit,
+    onBackup: (() -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val collator = java.text.Collator.getInstance(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
@@ -176,6 +178,13 @@ fun ScopeScreen(
                     if (slideshowLabel != null) add(slideshowLabel to { onSlideshow(list.filterNot { it.isVideo }, null) })
                     add("Select" to { selecting = true })
                     add("Sort" to { sortDialog = true })
+                }
+                if (onBackup != null) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(stringResource(R.string.backup_to_usb)) },
+                        leadingIcon = { Icon(Icons.Rounded.Usb, contentDescription = null) },
+                        onClick = { dismiss(); onBackup() }
+                    )
                 }
                 AlphabeticalMenu(options, dismiss)
             }

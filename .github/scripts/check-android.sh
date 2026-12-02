@@ -91,6 +91,16 @@ if adb shell getprop ro.product.cpu.abilist | grep -qw 'arm64-v8a'; then
   echo 'In-place ARM64 upgrade retained app data and the saved video preference'
   adb shell input keyevent 4
 
+  if [[ "$VERSION_NAME" == 1.1.0 ]]; then
+    tap_setting More
+    tap_setting 'Backup to USB device'
+    read_setting 'Camera Backup' >/dev/null
+    read_setting Connect >/dev/null
+    adb shell input keyevent 4
+    read_setting Pictures >/dev/null
+    echo 'PASS: Pictures opens native Camera Backup and Back returns to Pictures'
+  fi
+
   # Import a fresh image after the upgrade so the signed R8 APK must run JNI inference.
   fixture="$RUNNER_TEMP/lumio-r8-smoke.png"
   python3 - "$fixture" <<'PYIMAGE'
