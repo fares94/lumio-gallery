@@ -308,7 +308,7 @@ class BackupEngine(val context: Context, private val pinnedTree: Uri? = null) {
         val errors = mutableListOf<String>()
         try {
             val targetDrive = drive()
-            check(targetDrive?.writable == true) { "USB drive is read-only or unavailable" }
+            check(targetDrive != null && targetDrive.writable) { "USB drive is read-only or unavailable" }
             val destination = Destination()
             val known = BackupCandidates(usb(includeManual = true, checkpoint = checkpoint), Media::size)
             val existingRecords by lazy {
@@ -474,7 +474,7 @@ class BackupEngine(val context: Context, private val pinnedTree: Uri? = null) {
             try {
                 val h = hash(m, checkpoint, buffer)
                 val record = records[m.path]
-                check(record?.optBoolean("verified") == true && record.optString("sha256") == h && record.optLong("size", -1) == m.size) {
+                check(record != null && record.optBoolean("verified") && record.optString("sha256") == h && record.optLong("size", -1) == m.size) {
                     "USB file has no valid verification record"
                 }
                 if (originals.find(m.size, h) { hash(it, checkpoint, buffer) } == null) {
