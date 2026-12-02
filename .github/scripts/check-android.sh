@@ -23,9 +23,11 @@ for node in root.iter("node"):
             print(node.get(attribute))
             break
     else:
-        while node.get("clickable") != "true" and parents.get(node) is not None:
-            node = parents[node]
-        x1, y1, x2, y2 = map(int, re.findall(r"[0-9]+", node.get("bounds")))
+        target = node
+        while target is not None and target.get("clickable") != "true":
+            target = parents.get(target)
+        bounds = (target if target is not None else node).get("bounds")
+        x1, y1, x2, y2 = map(int, re.findall(r"[0-9]+", bounds))
         print((x1+x2)//2, (y1+y2)//2)
         break
 else:
