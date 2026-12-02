@@ -106,7 +106,30 @@ internal fun MenuPopup(
     Surface(Modifier.width(width), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
         Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .62f).dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { drag.editing = !drag.editing }) {
+                    Text(stringResource(if (drag.editing) R.string.label_done else R.string.nav_edit_layout))
+                }
+            }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
+                if (drag.editing) {
+                    Text(stringResource(R.string.nav_customize_hint), Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.nav_tab_count), Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium)
+                        for (count in 2..4) {
+                            androidx.compose.material3.FilterChip(
+                                selected = navigation.tabs.size == count,
+                                onClick = { onChange(navigation.withTabCount(count)) },
+                                label = { Text(stringResource(R.string.nav_tab_number, count)) },
+                                modifier = Modifier.testTag("navigation-tab-count-$count")
+                            )
+                        }
+                    }
+                }
                 navigation.menu.chunked(4).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                         row.forEach { destination ->
@@ -118,7 +141,7 @@ internal fun MenuPopup(
                                             { from, to -> onChange(navigation.drop(from, to)) })
                                         .clip(MaterialTheme.shapes.small)
                                         .background(if (drag.target == destination) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                        .clickable { onDismiss(); onDestination(destination) }
+                                        .clickable { if (!drag.editing) { onDismiss(); onDestination(destination) } }
                                         .padding(horizontal = 2.dp, vertical = 8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {

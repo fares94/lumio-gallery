@@ -708,11 +708,17 @@ private fun VideoPage(
         if ((ctx as? android.app.Activity)?.isInPictureInPictureMode != true) exo.pause()
     }
     DisposableEffect(active,exo){val callback:()->Unit={exo.volume=1f;muted=false};if(active)VideoPlaybackKeys.unmute=callback;onDispose{if(VideoPlaybackKeys.unmute===callback)VideoPlaybackKeys.unmute=null}}
-    LaunchedEffect(exo, active, playing) {
+    val frames = remember(exo, duration) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.graphics.ImageBitmap?>() }
+    var resumeAfterScrub by remember(exo) { mutableStateOf(false) }
+    LaunchedEffect(active) { if (!active) frames.clear() }
+    LaunchedEffect(exo, active, playing, controlsVisible) {
         if (!active || !playing) return@LaunchedEffect
         while (exo.isPlaying) {
-            delay(200)
-            if (exo.isPlaying) position = exo.currentPosition
+            if (controlsVisible) androidx.compose.runtime.withFrameNanos { position = exo.currentPosition }
+            else {
+                delay(200)
+                position = exo.currentPosition
+            }
         }
     }
     val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
@@ -722,8 +728,19 @@ private fun VideoPage(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
                 .background(Color(0x66000000))
         ) {
-        Slider(value=position.toFloat().coerceIn(0f,duration.toFloat()),onValueChange={exo.seekTo(it.toLong());position=it.toLong()},valueRange=0f..duration.toFloat(),modifier=Modifier.padding(horizontal=16.dp))
-            Text(com.lumio.gallery.ui.formatDuration(position)+" / "+com.lumio.gallery.ui.formatDuration(duration),color=Color.White, modifier = Modifier.align(Alignment.CenterHorizontally), maxLines = 1)
+            if (active) VideoThumbnailTimeline(item.uri, duration, { position }, frames,
+                onScrubStart = {
+                    resumeAfterScrub = exo.playWhenReady && exo.playbackState != Player.STATE_ENDED
+                    exo.pause()
+                },
+                onSeek = { position = it; exo.seekTo(it) },
+                onScrubEnd = { finished ->
+                    if (finished && resumeAfterScrub && active) exo.play()
+                    resumeAfterScrub = false
+                }
+            )
+            val elapsed by remember(exo) { derivedStateOf { position / 1000 * 1000 } }
+            Text(com.lumio.gallery.ui.formatDuration(elapsed)+" / "+com.lumio.gallery.ui.formatDuration(duration),color=Color.White, modifier = Modifier.align(Alignment.CenterHorizontally), maxLines = 1)
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
             IconButton(onClick={if(exo.playWhenReady && exo.playbackState != Player.STATE_ENDED) exo.pause() else { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() }}){Icon(if(playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,stringResource(R.string.label_pause_play),tint=Color.White)}
             IconButton(onClick={muted=!muted;exo.volume=if(muted)0f else 1f}){Icon(if(muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,stringResource(R.string.label_mute),tint=Color.White)}

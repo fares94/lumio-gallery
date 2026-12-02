@@ -30,6 +30,58 @@ import java.util.concurrent.atomic.AtomicInteger
 class VideoViewerZoomTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun timelineDecodesVisibleFramesAndScrubsBeforeRelease() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val file = File.createTempFile("video-strip", ".mp4", instrumentation.targetContext.cacheDir)
+        try {
+            instrumentation.context.assets.open("crop-source.mp4").use { source ->
+                file.outputStream().use { source.copyTo(it) }
+            }
+            val frames = androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.graphics.ImageBitmap?>()
+            val position = androidx.compose.runtime.mutableLongStateOf(600)
+            lateinit var player: ExoPlayer
+            val starts = AtomicInteger()
+            val ends = AtomicInteger()
+            val seeks = AtomicInteger()
+            compose.setContent {
+                val context = LocalContext.current
+                val exo = remember {
+                    ExoPlayer.Builder(context).build().apply {
+                        setMediaItem(MediaItem.fromUri(Uri.fromFile(file)), 600)
+                        prepare()
+                    }
+                }
+                DisposableEffect(exo) {
+                    player = exo
+                    onDispose { exo.release() }
+                }
+                com.lumio.gallery.ui.screens.VideoThumbnailTimeline(
+                    Uri.fromFile(file), 1600, { position.longValue }, frames,
+                    onScrubStart = { starts.incrementAndGet() },
+                    onSeek = { exo.seekTo(it); position.longValue = it; seeks.incrementAndGet() },
+                    onScrubEnd = { ends.incrementAndGet() }
+                )
+            }
+            compose.waitUntil(10_000) { compose.runOnIdle {
+                frames.values.any { it != null } && player.playbackState == Player.STATE_READY
+            } }
+            val timeline = compose.onNodeWithTag("video-thumbnail-timeline")
+            timeline.performTouchInput {
+                down(center)
+                moveTo(center - androidx.compose.ui.geometry.Offset(width * .25f, 0f))
+            }
+            compose.waitUntil(3_000) { seeks.get() > 0 }
+            assertEquals(1, starts.get())
+            assertEquals(0, ends.get())
+            compose.runOnIdle { assertEquals(position.longValue, player.currentPosition) }
+            timeline.performTouchInput { up() }
+            compose.runOnIdle {
+                assertEquals(1, ends.get())
+                org.junit.Assert.assertTrue(position.longValue > 600)
+            }
+        } finally { file.delete() }
+    }
+
     @Test fun doubleTapZoomPreservesPlayerAndDoesNotToggleControls() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val video = File.createTempFile("viewer-zoom", ".mp4", instrumentation.targetContext.cacheDir)

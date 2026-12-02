@@ -173,6 +173,12 @@ class TargetedFixesTest {
                 val actions = compose.onNodeWithText(label).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
                 compose.runOnIdle { check(actions.single { it.label == "Move to $destination" }.action()) }
             }
+            compose.onNodeWithText("Edit layout").performClick()
+            compose.onNodeWithTag("navigation-tab-count-2").performClick().assertIsSelected()
+            assertEquals(2, NavigationShortcuts.load(context).tabs.size)
+            compose.onNodeWithTag("navigation-tab-count-4").performClick().assertIsSelected()
+            assertEquals(listOf("pictures", "albums", "collections", "videos"), NavigationShortcuts.load(context).tabs)
+            compose.onNodeWithTag("navigation-tab-count-3").performClick()
             move("Videos", "Favourites")
             assertEquals("videos", NavigationShortcuts.load(context).menu[1])
             move("Videos", "Pictures")
@@ -180,6 +186,8 @@ class TargetedFixesTest {
             assertEquals(listOf("videos", "albums", "collections"), saved.tabs)
             assertEquals("pictures", saved.menu[1])
             assertEquals(saved.tabs.size + saved.menu.size, (saved.tabs + saved.menu).toSet().size)
+            compose.onNodeWithText("Done").performClick()
+            compose.onNodeWithText("Edit layout").assertExists()
             compose.onNodeWithText("Reset to default").performClick()
             assertEquals(NavigationShortcuts.defaults, NavigationShortcuts.load(context))
         } finally { previous.save(context) }

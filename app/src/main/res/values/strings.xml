@@ -201,7 +201,7 @@
     <string name="nav_move_earlier">Move earlier</string>
     <string name="nav_move_later">Move later</string>
     <string name="nav_swap">Swap with %1$s</string>
-    <string name="nav_customize_hint">Drag to reorder, or tap a shortcut to move or swap it.</string>
+    <string name="nav_customize_hint">Hold and drag to reorder. Drag between the Menu and bottom tabs to swap.</string>
     <string name="nav_reset">Reset to default</string>
     <string name="save_png">Save as PNG</string>
     <string name="save_pdf">Save as PDF</string>
@@ -219,4 +219,8 @@
     <string name="private_sharing">Private Sharing</string>
     <string name="pip">Picture-in-Picture</string>
     <string name="pip_unavailable">Picture-in-Picture is unavailable</string>
+    <string name="video_timeline">Video thumbnail timeline</string>
+    <string name="nav_edit_layout">Edit layout</string>
+    <string name="nav_tab_count">Bottom tabs</string>
+    <string name="nav_tab_number">%1$d</string>
 </resources>

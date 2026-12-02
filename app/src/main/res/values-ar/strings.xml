@@ -209,7 +209,7 @@
     <string name="nav_move_earlier">نقل للأمام</string>
     <string name="nav_move_later">نقل للخلف</string>
     <string name="nav_swap">تبديل مع %1$s</string>
-    <string name="nav_customize_hint">اسحب لتغيير الترتيب، أو اضغط على الاختصار لنقله أو تبديله.</string>
+    <string name="nav_customize_hint">اضغط مطوّلًا واسحب للترتيب. اسحب بين القائمة والتبويبات السفلية للتبديل.</string>
     <string name="nav_reset">استعادة الترتيب الأصلي</string>
     <string name="save_png">حفظ كـ PNG</string>
     <string name="save_pdf">حفظ كـ PDF</string>
@@ -227,4 +227,8 @@
     <string name="private_sharing">مشاركة خاصة</string>
     <string name="pip">صورة داخل صورة</string>
     <string name="pip_unavailable">صورة داخل صورة غير متاحة</string>
+    <string name="video_timeline">شريط الصور المصغّرة للفيديو</string>
+    <string name="nav_edit_layout">تعديل الترتيب</string>
+    <string name="nav_tab_count">علامات التنقّل السفلية</string>
+    <string name="nav_tab_number">%1$d</string>
 </resources>

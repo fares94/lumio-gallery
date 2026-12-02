@@ -92,8 +92,9 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
     val scopeArgument = entry?.arguments?.getString("scope")
     val destination = if (route == "grid/{scope}" && scopeArgument in SHORTCUT_SCOPES) scopeArgument else route
     var menuOpen by remember { mutableStateOf(false) }
+    val drag = remember { ShortcutDrag() }
     val showNav = (destination in GALLERY_TABS || destination in navigation.tabs) && !navHidden && !overlay
-    LaunchedEffect(destination) { navHidden = false; tabSelecting = false; menuOpen = false }
+    LaunchedEffect(destination) { navHidden = false; tabSelecting = false; menuOpen = false; drag.editing = false }
     fun openShortcut(shortcut: String, asTab: Boolean) {
         val target = if (shortcut in SHORTCUT_SCOPES) "grid/$shortcut" else shortcut
         nav.navigate(target) {
@@ -213,15 +214,30 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
                 ) {
-                    val drag = remember { ShortcutDrag() }
-                    BackHandler(menuOpen) { menuOpen = false }
                     androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val active = if (menuOpen && Appearance.color == ThemeColor.BLACK) "menu" else destination
                         val update: (NavigationShortcuts) -> Unit = { updated -> navigation = updated; updated.save(context) }
                         MenuPopup(menuOpen, { menuOpen = false }, navigation, update, drag) {
                             openShortcut(it, asTab = false)
                         }
-                        BottomNav(active, onSelect = { menuOpen = false; openShortcut(it, asTab = true) },
+                        if (drag.editing && !menuOpen) {
+                            androidx.compose.material3.Surface(Modifier.padding(horizontal = 20.dp), shape = androidx.compose.material3.MaterialTheme.shapes.large) {
+                                androidx.compose.foundation.layout.Row(
+                                    Modifier.padding(start = 12.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    androidx.compose.material3.Text(
+                                        androidx.compose.ui.res.stringResource(R.string.nav_customize_hint),
+                                        Modifier.weight(1f),
+                                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+                                    )
+                                    androidx.compose.material3.TextButton(onClick = { drag.editing = false }) {
+                                        androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.label_done))
+                                    }
+                                }
+                            }
+                        }
+                        BottomNav(active, onSelect = { if (!drag.editing) { menuOpen = false; openShortcut(it, asTab = true) } },
                             onMenu = { menuOpen = !menuOpen }, tabs = navigation.tabs, drag = drag,
                             targets = navigation.tabs + navigation.menu, onDragAbove = { menuOpen = true },
                             onDrop = { from, to -> update(navigation.drop(from, to)) })
@@ -249,7 +265,11 @@ fun GalleryApp(vm: GalleryViewModel, widgetRequest: Intent? = null, onWidgetRequ
             }
         }
     }
-    BackHandler(route in GALLERY_TABS && !tabSelecting && !overlay && !menuOpen) {
+    BackHandler(showNav && (menuOpen || drag.editing)) {
+        menuOpen = false
+        drag.editing = false
+    }
+    BackHandler(route in GALLERY_TABS && !tabSelecting && !overlay && !menuOpen && !drag.editing) {
         val now = SystemClock.elapsedRealtime()
         val previous = lastBack
         exitToast?.cancel()

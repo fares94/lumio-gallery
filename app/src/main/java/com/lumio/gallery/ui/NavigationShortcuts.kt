@@ -45,16 +45,23 @@ internal data class NavigationShortcuts(val tabs: List<String>, val menu: List<S
         val from = order.indexOf(source)
         val to = order.indexOf(target)
         if (from < 0 || to < 0 || from == to) return this
-        if ((from < 3) == (to < 3)) order.add(to, order.removeAt(from))
+        if ((from < tabs.size) == (to < tabs.size)) order.add(to, order.removeAt(from))
         else {
             order[from] = target
             order[to] = source
         }
-        return NavigationShortcuts(order.take(3), order.drop(3))
+        return NavigationShortcuts(order.take(tabs.size), order.drop(tabs.size))
+    }
+
+    fun withTabCount(count: Int): NavigationShortcuts {
+        require(count in 2..4)
+        val order = tabs + menu
+        return NavigationShortcuts(order.take(count), order.drop(count))
     }
 
     fun save(context: Context) {
-        preferences(context).edit().putString("destinations", (tabs + menu).joinToString(",")).apply()
+        preferences(context).edit().putString("destinations", (tabs + menu).joinToString(","))
+            .putInt("tab_count", tabs.size).apply()
     }
 
     companion object {
@@ -65,10 +72,12 @@ internal data class NavigationShortcuts(val tabs: List<String>, val menu: List<S
             context.getSharedPreferences("lumio_navigation", Context.MODE_PRIVATE)
 
         fun load(context: Context): NavigationShortcuts {
-            val order = preferences(context).getString("destinations", null)?.split(',').orEmpty()
-            if (order.size < TAB_COUNT || order.distinct().size != order.size || order.any { it !in shortcuts }) return defaults
+            val preferences = preferences(context)
+            val count = preferences.getInt("tab_count", TAB_COUNT).coerceIn(2, 4)
+            val order = preferences.getString("destinations", null)?.split(',').orEmpty()
+            if (order.size < count || order.distinct().size != order.size || order.any { it !in shortcuts }) return defaults
             val complete = order + shortcuts.keys.filterNot { it in order }
-            return NavigationShortcuts(complete.take(TAB_COUNT), complete.drop(TAB_COUNT))
+            return NavigationShortcuts(complete.take(count), complete.drop(count))
         }
     }
 }
@@ -84,6 +93,7 @@ internal fun ShortcutIcon(shortcut: Shortcut, description: String?, tint: Color)
 internal class ShortcutDrag {
     val bounds = mutableMapOf<String, Rect>()
     var target by mutableStateOf<String?>(null)
+    var editing by mutableStateOf(false)
 }
 
 @Composable
@@ -109,6 +119,7 @@ internal fun Modifier.shortcutDrag(
             detectDragGesturesAfterLongPress(
                 onDragStart = { offset ->
                     point = (drag.bounds[route]?.topLeft ?: Offset.Zero) + offset
+                    drag.editing = true
                     drag.target = route
                 },
                 onDragEnd = {
